@@ -7,9 +7,16 @@ from pathlib import Path
 from pypinyin import lazy_pinyin, Style
 
 
+DEFAULT_VOCAL_PINYIN = {
+    "的": "di",
+}
+
+
 def hanzi_to_pinyin(ch: str) -> str:
     if ch == "-":
         return "-"
+    if ch in DEFAULT_VOCAL_PINYIN:
+        return DEFAULT_VOCAL_PINYIN[ch]
     py = lazy_pinyin(ch, style=Style.NORMAL, errors="ignore")
     if py and py[0]:
         return py[0].lower().replace("v", "v")

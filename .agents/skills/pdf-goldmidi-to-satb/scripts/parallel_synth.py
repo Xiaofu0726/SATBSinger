@@ -121,7 +121,8 @@ def main():
 
     pending = []
     for v in target_voices:
-        tag = cfg["voices"][v]["tag"]
+        v_cfg = cfg["voices"].get(v) or cfg["voices"][v[0].upper()]
+        tag = v_cfg["tag"]
         dry_path = out_dir / f"{v}_{tag}_dry.wav"
         if args.skip_existing and dry_path.exists() and dry_path.stat().st_size > 1000:
             print(f"[{v}] Skipping existing {dry_path.name}", flush=True)

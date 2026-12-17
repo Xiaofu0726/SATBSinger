@@ -1,0 +1,66 @@
+language: zh
+voice_pack: zh_v2
+engine: espnet_svs
+models_root: D:\Tools\diffsinger_demo\models
+sample_rate: 44100
+pad_start_sec: 0.25
+pad_end_sec: 0.5
+reverb_wet: 0.22
+vocal_compress: true
+compress_threshold_db: -18.0
+compress_ratio: 2.5
+
+# 中文第二组声库（严肃真人合唱 SATB - M4Singer 专业四声部 ESPnet 声库）
+# 说明：GTSinger HuggingFace 上游仓库 (lanlanliu/espnet_gtsinger_zh_svs1) 漏传了 tokens.txt，
+# 暂留存于 zh_pack2_espnet\gtsinger_zh_visinger2 备用；A/T 改用同源完整的 M4Singer Alto-1 / Tenor-2。
+voices:
+  S:
+    tag: M4SingerSoprano1
+    backend: espnet_xiaoice
+    model_dir_rel: zh_pack2_espnet\m4singer_svs_xiaoice
+    checkpoint_rel: zh_pack2_espnet\m4singer_svs_xiaoice\exp\svs_train_xiaoice_raw_phn_None_zh\462epoch.pth
+    config_rel: zh_pack2_espnet\m4singer_svs_xiaoice\exp\svs_train_xiaoice_raw_phn_None_zh\config.yaml
+    spk2sid_rel: zh_pack2_espnet\m4singer_svs_xiaoice\dump\raw\org\tr_no_dev\spk2sid
+    speaker: Soprano-1
+    speaker_id: 11
+    gain: 1.05
+    pan: -0.2
+
+  A:
+    tag: M4SingerAlto1
+    backend: espnet_xiaoice
+    model_dir_rel: zh_pack2_espnet\m4singer_svs_xiaoice
+    checkpoint_rel: zh_pack2_espnet\m4singer_svs_xiaoice\exp\svs_train_xiaoice_raw_phn_None_zh\462epoch.pth
+    config_rel: zh_pack2_espnet\m4singer_svs_xiaoice\exp\svs_train_xiaoice_raw_phn_None_zh\config.yaml
+    spk2sid_rel: zh_pack2_espnet\m4singer_svs_xiaoice\dump\raw\org\tr_no_dev\spk2sid
+    speaker: Alto-1
+    speaker_id: 1
+    gain: 0.90
+    pan: 0.2
+
+  T:
+    tag: M4SingerTenor2
+    backend: espnet_xiaoice
+    model_dir_rel: zh_pack2_espnet\m4singer_svs_xiaoice
+    checkpoint_rel: zh_pack2_espnet\m4singer_svs_xiaoice\exp\svs_train_xiaoice_raw_phn_None_zh\462epoch.pth
+    config_rel: zh_pack2_espnet\m4singer_svs_xiaoice\exp\svs_train_xiaoice_raw_phn_None_zh\config.yaml
+    spk2sid_rel: zh_pack2_espnet\m4singer_svs_xiaoice\dump\raw\org\tr_no_dev\spk2sid
+    speaker: Tenor-2
+    speaker_id: 15
+    gain: 0.88
+    pan: -0.15
+
+  B:
+    tag: M4SingerBass1
+    backend: espnet_xiaoice
+    model_dir_rel: zh_pack2_espnet\m4singer_svs_xiaoice
+    checkpoint_rel: zh_pack2_espnet\m4singer_svs_xiaoice\exp\svs_train_xiaoice_raw_phn_None_zh\462epoch.pth
+    config_rel: zh_pack2_espnet\m4singer_svs_xiaoice\exp\svs_train_xiaoice_raw_phn_None_zh\config.yaml
+    spk2sid_rel: zh_pack2_espnet\m4singer_svs_xiaoice\dump\raw\org\tr_no_dev\spk2sid
+    speaker: Bass-1
+    speaker_id: 8
+    alt_speakers:
+    - Bass-2
+    - Bass-3
+    gain: 0.95
+    pan: 0.15

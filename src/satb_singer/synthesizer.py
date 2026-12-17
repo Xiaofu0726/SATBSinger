@@ -23,7 +23,7 @@ def _make_ort_session(model_path: str) -> ort.InferenceSession:
     return ort.InferenceSession(model_path, sess_options=opts, providers=providers)
 
 CODA_PHONEMES = {':n', ':g', ':i', ':u', 'n', 'N', 'ng', 'zh/N', 'zh/ng'}
-GLIDE_PHONEMES = {'y', 'j', 'w', 'i_0', 'zh/j', 'zh/w'}
+GLIDE_PHONEMES = {'y', 'y0', 'j', 'w', 'w0', 'i_0', 'zh/y', 'zh/y0', 'zh/j', 'zh/w', 'zh/w0'}
 
 
 def find_file(root, pattern):

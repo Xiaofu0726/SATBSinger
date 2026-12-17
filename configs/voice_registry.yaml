@@ -9,6 +9,13 @@ packs:
     status: active
     config: configs/voices/zh.yaml
 
+  zh_v2:
+    label: "中文普通话第二组声库 (严肃合唱 SATB - M4Singer + GTSinger)"
+    language: zh
+    engine: espnet_svs
+    status: downloaded
+    config: configs/voices/zh_v2.yaml
+
   en:
     label: "英语声库组 (English SATB - 待配置)"
     language: en

@@ -91,3 +91,5 @@
    - 2 音素制声库在慢歌长音（≥2 拍）唱 `ian` 韵母（如“边”“天”）时，模型会等比拉长鼻音收尾导致发闷，后续可在 `synthesizer.py` 中接入「长音元音延音拆分」或 `dsdur` 时长模型。
 5. **模型与环境隔离**
    - 大体积 ONNX 声库和独立 Python 虚拟环境不提交到 Git；通过 `configs/satb_voices.yaml` 中的 `models_root` 指定本地模型路径（默认兼容 `D:\Tools\diffsinger_demo\models`）。
+6. **中文声乐默认咬字约定**
+   - 歌词中的“的”字默认按声乐合唱习惯读作 `di`（而非口语 `de`）；如个别曲目或语境确需读 `de`，在 `lyrics_spec.json` 中显式指定 `["的", "de"]`。
