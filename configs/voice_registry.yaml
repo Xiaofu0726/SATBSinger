@@ -1,5 +1,5 @@
 # SATBSinger 多语言声库注册表
-# 每种语言独立维护一组 4 声库配置（S / A / T / B），并映射为 4 声部与 8 声部配置文件。
+# 每种语言只需维护唯一一份 4 声部配置（S / A / T / B），任意子声部（S1/S2/A1/B1/B2...）自动按前缀继承。
 default_language: zh
 
 packs:
@@ -7,34 +7,16 @@ packs:
     label: "中文普通话声库组 (Mandarin SATB)"
     language: zh
     status: active
-    config_4voices: configs/voices/zh/satb_4voices.yaml
-    config_8voices: configs/voices/zh/satb_8voices.yaml
-    voice_slots:
-      S: "A_Shisakune (smooth)"
-      A: "A_Shisakune (smooth, gender -0.35)"
-      T: "T_Alemon (Standard)"
-      B: "T_Alemon (normal, gender -0.35/-0.45)"
+    config: configs/voices/zh.yaml
 
   en:
     label: "英语声库组 (English SATB - 待配置)"
     language: en
     status: placeholder
-    config_4voices: configs/voices/en/satb_4voices.yaml
-    config_8voices: configs/voices/en/satb_8voices.yaml
-    voice_slots:
-      S: "TODO: English Soprano"
-      A: "TODO: English Alto"
-      T: "TODO: English Tenor"
-      B: "TODO: English Bass"
+    config: configs/voices/en.yaml
 
   ja:
     label: "日语声库组 (Japanese SATB - 待配置)"
     language: ja
     status: placeholder
-    config_4voices: configs/voices/ja/satb_4voices.yaml
-    config_8voices: configs/voices/ja/satb_8voices.yaml
-    voice_slots:
-      S: "TODO: Japanese Soprano"
-      A: "TODO: Japanese Alto"
-      T: "TODO: Japanese Tenor"
-      B: "TODO: Japanese Bass"
+    config: configs/voices/ja.yaml

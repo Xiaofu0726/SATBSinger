@@ -462,12 +462,23 @@ def resolve_voice_config(timeline_path, config_path=None, registry_path='configs
         raise ValueError(f"Unknown voice_pack '{pack_id}' (language='{lang}'). Available packs: {list(packs.keys())}")
     pack = packs[pack_id]
     if pack.get('status') == 'placeholder':
-        raise ValueError(f"Voice pack '{pack_id}' ({pack.get('label', '')}) is not configured yet. Please configure its 4 voicebanks in {pack.get('config_4voices')}.")
-    voice_keys = set(tl.get('voices', {}).keys())
-    is_8v = any(k in voice_keys for k in ('S1', 'S2', 'A1', 'A2', 'T1', 'T2', 'B2'))
-    resolved = pack['config_8voices'] if is_8v else pack['config_4voices']
-    print(f"[VoicePack] language={lang}, voice_pack={pack_id} ({'8-voice' if is_8v else '4-voice'}) -> {resolved}", flush=True)
+        raise ValueError(f"Voice pack '{pack_id}' ({pack.get('label', '')}) is not configured yet. Please configure its 4 voicebanks in {pack.get('config')}.")
+    resolved = pack['config']
+    print(f"[VoicePack] language={lang}, voice_pack={pack_id} -> {resolved}", flush=True)
     return resolved
+
+
+def _resolve_voice_entry(voices_cfg, voice_code):
+    """Match exact voice code (e.g. B1) or fall back to its base SATB group (S/A/T/B)."""
+    if voice_code in voices_cfg:
+        return voices_cfg[voice_code]
+    base = voice_code[0].upper() if voice_code else ''
+    if base in voices_cfg:
+        return voices_cfg[base]
+    # Legacy fallback: e.g. B -> B1
+    if base == 'B' and 'B1' in voices_cfg:
+        return voices_cfg['B1']
+    raise KeyError(f"No voice config found for '{voice_code}' (base '{base}') in {list(voices_cfg.keys())}")
 
 
 def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None):
@@ -487,11 +498,11 @@ def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None):
     steps = int(cfg.get('steps', 25))
     total_sec = float(tl.get('total_seconds', 0.0))
 
-    target_voices = voices_filter or [v for v in cfg['voices'].keys() if v in tl['voices']]
+    target_voices = voices_filter or list(tl['voices'].keys())
     wavs = {}
 
     for v in target_voices:
-        vcfg = cfg['voices'][v]
+        vcfg = _resolve_voice_entry(cfg['voices'], v)
         vb_root = os.path.join(models_root, vcfg['vb_rel'])
         voc_path = os.path.join(models_root, vcfg['vocoder_rel'])
         preferred_spk = tuple(vcfg.get('preferred_spk', ['Standard']))
@@ -602,7 +613,7 @@ def mix_stems(wavs, cfg, out_dir):
         max_len = max(len(w) for w in wavs.values())
         dry_mix = np.zeros((max_len, 2), dtype=np.float32)
         for v, w in wavs.items():
-            vcfg = cfg['voices'][v]
+            vcfg = _resolve_voice_entry(cfg['voices'], v)
             if len(w) < max_len:
                 w = np.pad(w, (0, max_len - len(w)))
             if use_compress:

@@ -24,10 +24,10 @@ description: >-
   - `scripts/unpack_bundle.py`：解压 `.lgscore`（也兼容 `.zip` 或 PDF+MIDI 目录），提取 `pages/*.jpg` 与 `manifest.json`，生成 `midi_grid.json`（含精确 `start_sec/end_sec/midi/pitch/box`）和 `bundle_manifest.json`
   - `scripts/build_lyrics_timeline.py`：校验并对齐歌词，生成标准 `lyrics_timeline.json` 与 `lyrics_timeline.csv`
   - `scripts/parallel_synth.py`：实时 CPU/内存自适应调度脚本，将所有声部投入队列动态控制并发量，仅输出各声部原始干声（不混音，交由后处理阶段统一混音）
-- 声库配置（按语言隔离，每种语言 4 声库，注册表见 `configs/voice_registry.yaml`）：
-  - 默认自动路由：`--config auto`（根据 `lyrics_timeline.json` 中的 `language` / `voice_pack` 与声部数自动选择对应语言声库组）
-  - 中文普通话（`zh`）：四声部 `configs/voices/zh/satb_4voices.yaml`、八声部 `configs/voices/zh/satb_8voices.yaml`
-  - 其他语言（如 `en` / `ja`）：在 `configs/voices/<lang>/` 下独立维护各自的 4 声库配置
+- 声库配置（按语言隔离，每种语言仅维护唯一一份 `S/A/T/B` 四声部配置，任意子声部如 `S1/S2/A1/B1/B2` 自动按前缀继承；注册表见 `configs/voice_registry.yaml`）：
+  - 默认自动路由：`--config auto`（根据 `lyrics_timeline.json` 中的 `language` / `voice_pack` 自动选择对应语言声库组）
+  - 中文普通话（`zh`）：`configs/voices/zh.yaml`
+  - 其他语言（如 `en` / `ja`）：`configs/voices/<lang>.yaml`
 
 ---
 
