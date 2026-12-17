@@ -1,0 +1,11 @@
+.venv/
+venv/
+models/
+output/
+__pycache__/
+*.pyc
+*.wav
+*.mp3
+*.zip
+*.onnx
+*.part

@@ -1,0 +1,26 @@
+{
+  "source_type": "lgscore",
+  "title": "小溪",
+  "bundle_source": "C:\\Users\\Administrator\\AppData\\Local\\PdfPlayer\\ScoreWorkbench\\Projects\\泽雅集-7小溪\\html\\泽雅集-7小溪.lgscore",
+  "bundle_root": "D:\\Codes\\SATBSinger\\work\\xiaoxi\\unpacked",
+  "midi_grid": "D:\\Codes\\SATBSinger\\work\\xiaoxi\\midi_grid.json",
+  "score_pages": [
+    "D:\\Codes\\SATBSinger\\work\\xiaoxi\\unpacked\\pages\\1.jpg",
+    "D:\\Codes\\SATBSinger\\work\\xiaoxi\\unpacked\\pages\\2.jpg",
+    "D:\\Codes\\SATBSinger\\work\\xiaoxi\\unpacked\\pages\\3.jpg",
+    "D:\\Codes\\SATBSinger\\work\\xiaoxi\\unpacked\\pages\\4.jpg",
+    "D:\\Codes\\SATBSinger\\work\\xiaoxi\\unpacked\\pages\\5.jpg",
+    "D:\\Codes\\SATBSinger\\work\\xiaoxi\\unpacked\\pages\\6.jpg",
+    "D:\\Codes\\SATBSinger\\work\\xiaoxi\\unpacked\\pages\\7.jpg"
+  ],
+  "voices": {
+    "S1": 209,
+    "S2": 209,
+    "A1": 220,
+    "A2": 221,
+    "T1": 230,
+    "T2": 230,
+    "B1": 195,
+    "B2": 195
+  }
+}

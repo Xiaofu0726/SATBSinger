@@ -1,0 +1,29 @@
+{
+  "source_type": "lgscore",
+  "title": "黄昏",
+  "bundle_source": "D:\\Codes\\SATBSinger\\examples\\huanghun\\黄昏.lgscore",
+  "bundle_root": "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked",
+  "midi_grid": "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\midi_grid.json",
+  "score_pages": [
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\1.jpg",
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\2.jpg",
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\3.jpg",
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\4.jpg",
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\5.jpg",
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\6.jpg",
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\7.jpg",
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\8.jpg",
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\9.jpg",
+    "D:\\Codes\\SATBSinger\\examples\\huanghun\\_work\\unpacked\\pages\\10.jpg"
+  ],
+  "voices": {
+    "S1": 242,
+    "S2": 241,
+    "A1": 262,
+    "A2": 261,
+    "T1": 218,
+    "T2": 223,
+    "B1": 207,
+    "B2": 206
+  }
+}

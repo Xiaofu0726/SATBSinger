@@ -1,0 +1,60 @@
+models_root: D:\Tools\diffsinger_demo\models
+sample_rate: 44100
+hop_size: 512
+pad_start_sec: 0.25
+pad_end_sec: 0.5
+steps: 25
+reverb_wet: 0.22
+vocal_compress: true
+compress_threshold_db: -18.0
+compress_ratio: 2.5
+voices:
+  S:
+    tag: ShisakuneSmooth
+    vb_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1
+    vocoder_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1\dsvocoder\nsf_hifigan.onnx
+    preferred_spk:
+    - smooth
+    gender: 0.0
+    gain: 1.45
+    pan: -0.2
+    onset_ms:
+      zh/ch: 128
+      zh/t: 116
+      zh/f: 128
+      zh/c: 139
+      zh/l: 93
+      zh/b: 81
+      zh/g: 81
+      zh/d: 81
+  A:
+    tag: Shisakune
+    vb_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1
+    vocoder_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1\dsvocoder\nsf_hifigan.onnx
+    preferred_spk:
+    - smooth
+    - symphonic
+    - solid
+    gender: -0.35
+    gain: 0.85
+    pan: 0.2
+  T:
+    tag: Alemon
+    vb_rel: T_Alemon\Alemon_CN&EN&JP_v3.5
+    vocoder_rel: T_Alemon\Alemon_CN&EN&JP_v3.5\dsvocoder\nsf_hifigan.onnx
+    preferred_spk:
+    - Standard
+    - Soft
+    gender: 0.15
+    gain: 0.80
+    pan: -0.15
+  B1:
+    gain: 0.78
+    gender: -0.35
+    pan: 0.15
+    preferred_spk:
+    - normal
+    tag: AlemonBass
+    vb_rel: T_Alemon\Alemon_CN&EN&JP_v3.5
+    vocoder_rel: T_Alemon\Alemon_CN&EN&JP_v3.5\dsvocoder\nsf_hifigan.onnx
+    split_long_ian: true

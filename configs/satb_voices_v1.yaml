@@ -1,0 +1,44 @@
+models_root: D:\Tools\diffsinger_demo\models
+sample_rate: 44100
+hop_size: 512
+pad_start_sec: 0.25
+pad_end_sec: 0.50
+steps: 25
+reverb_wet: 0.22
+
+voices:
+  S:
+    tag: Lang
+    vb_rel: S_Lang\DiffSinger_lang
+    vocoder_rel: S_Lang\DiffSinger_lang\dsvocoder\pc_nsf_hifigan_44.1k_hop512_128bin_2025.02.onnx
+    preferred_spk: [power, soft]
+    gender: 0.0
+    gain: 1.15
+    pan: -0.20
+
+  A:
+    tag: Shisakune
+    vb_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1
+    vocoder_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1\dsvocoder\nsf_hifigan.onnx
+    preferred_spk: [smooth, symphonic, solid]
+    gender: -0.35
+    gain: 0.95
+    pan: 0.20
+
+  T:
+    tag: Alemon
+    vb_rel: T_Alemon\Alemon_CN&EN&JP_v3.5
+    vocoder_rel: T_Alemon\Alemon_CN&EN&JP_v3.5\dsvocoder\nsf_hifigan.onnx
+    preferred_spk: [Standard, Soft]
+    gender: 0.15
+    gain: 0.95
+    pan: -0.15
+
+  B1:
+    tag: AlemonBass
+    vb_rel: T_Alemon\Alemon_CN&EN&JP_v3.5
+    vocoder_rel: T_Alemon\Alemon_CN&EN&JP_v3.5\dsvocoder\nsf_hifigan.onnx
+    preferred_spk: [Soft, Standard]
+    gender: -1.50
+    gain: 1.05
+    pan: 0.15
