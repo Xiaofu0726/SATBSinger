@@ -22,6 +22,8 @@
    ```json
    {
      "title": "曲目名称",
+     "language": "zh",
+     "voice_pack": "zh",
      "bpm": 68.0,
      "time_signature": "4/4",
      "measures": "1-4",

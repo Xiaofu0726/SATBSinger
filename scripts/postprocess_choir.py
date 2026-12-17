@@ -72,27 +72,31 @@ def highshelf_sos(fc: float, gain_db: float, sr: int, slope: float = 0.7):
     return _biquad_sos(b0, b1, b2, a0, a1, a2)
 
 
-# Per-voice-group EQ profiles to tame DiffSinger 3.5-8kHz harshness while keeping choir warmth
+# Per-voice-group studio warm EQ profiles to tame DiffSinger metallic harshness & add chest warmth
 VOICE_EQ_PROFILES = {
     "S": {
-        "hpf": 140.0,
-        "peaks": [(4200.0, -3.5, 1.1), (6500.0, -2.0, 1.2)],
-        "highshelf": (7500.0, -4.0),
+        "hpf": 130.0,
+        "lpf": 12500.0,
+        "peaks": [(280.0, +1.0, 0.9), (3800.0, -3.2, 1.2), (6200.0, -2.2, 1.2)],
+        "highshelf": (8000.0, -3.5),
     },
     "A": {
-        "hpf": 120.0,
-        "peaks": [(4000.0, -2.5, 1.1), (6200.0, -1.5, 1.2)],
+        "hpf": 110.0,
+        "lpf": 12000.0,
+        "peaks": [(240.0, +1.2, 0.9), (3600.0, -2.8, 1.2), (6000.0, -1.8, 1.2)],
         "highshelf": (8000.0, -3.0),
     },
     "T": {
-        "hpf": 100.0,
-        "peaks": [(3500.0, -2.2, 1.1)],
-        "highshelf": (8500.0, -2.5),
+        "hpf": 90.0,
+        "lpf": 11500.0,
+        "peaks": [(200.0, +1.5, 0.9), (3300.0, -2.5, 1.2), (5800.0, -1.5, 1.2)],
+        "highshelf": (8200.0, -2.8),
     },
     "B": {
-        "hpf": 70.0,
-        "peaks": [(160.0, +1.0, 0.9), (4500.0, -1.5, 1.1)],
-        "highshelf": (9000.0, -2.0),
+        "hpf": 65.0,
+        "lpf": 11000.0,
+        "peaks": [(150.0, +2.0, 0.85), (3200.0, -2.2, 1.2), (5500.0, -1.5, 1.2)],
+        "highshelf": (8500.0, -2.5),
     },
 }
 
@@ -108,8 +112,98 @@ DEFAULT_BALANCE_DB = {
     "S": +1.5, "S1": +1.5, "S2": +1.2,
     "A": -0.5, "A1": -0.5, "A2": -0.5,
     "T": -1.5, "T1": -1.5, "T2": -1.5,
-    "B": +0.5, "B1": +0.5, "B2": +0.5,
+    "B": -2.0, "B1": -2.5, "B2": -2.5,
 }
+
+
+def deess_signal(y: np.ndarray, sr: int, lo_hz: float = 4800.0, hi_hz: float = 9500.0,
+                 thresh_db: float = -28.0, ratio: float = 3.0, max_cut_db: float = 6.0) -> np.ndarray:
+    """Gentle split-band de-esser to tame digital sibilance and 5-9kHz harshness."""
+    sib = sosfilt(np.vstack([highpass_sos(lo_hz, sr), lowpass_sos(hi_hz, sr)]), y)
+    # Fast RMS envelope (~10 ms window)
+    win = max(1, int(sr * 0.010))
+    env = np.sqrt(np.convolve(sib ** 2, np.ones(win) / win, mode="same") + 1e-12)
+    env_db = 20.0 * np.log10(env)
+    over_db = np.maximum(env_db - thresh_db, 0.0)
+    cut_db = np.minimum(over_db * (1.0 - 1.0 / ratio), max_cut_db)
+    gain = 10.0 ** (-cut_db / 20.0)
+    return (y - sib) + sib * gain
+
+
+def soft_optical_compress(y: np.ndarray, sr: int, thresh_db: float = -22.0,
+                          ratio: float = 2.2, attack_ms: float = 15.0, release_ms: float = 120.0) -> np.ndarray:
+    """LA-2A style smooth optical vocal compressor for natural studio cohesion."""
+    # Downsample envelope calculation to ~1ms blocks for speed & smoothness
+    hop = max(1, int(sr * 0.001))
+    n_blocks = (len(y) + hop - 1) // hop
+    pad_len = n_blocks * hop - len(y)
+    y_pad = np.pad(y, (0, pad_len)) if pad_len > 0 else y
+    blk_rms = np.sqrt(np.mean(y_pad.reshape(n_blocks, hop) ** 2, axis=1) + 1e-12)
+    atk = math.exp(-1.0 / max(1.0, attack_ms))
+    rel = math.exp(-1.0 / max(1.0, release_ms))
+    env = np.empty_like(blk_rms)
+    cur = blk_rms[0]
+    for i, val in enumerate(blk_rms):
+        coeff = atk if val > cur else rel
+        cur = coeff * cur + (1.0 - coeff) * val
+        env[i] = cur
+    env_db = 20.0 * np.log10(env + 1e-12)
+    over_db = np.maximum(env_db - thresh_db, 0.0)
+    gain_db = -over_db * (1.0 - 1.0 / ratio)
+    gain_blk = 10.0 ** (gain_db / 20.0)
+    gain = np.repeat(gain_blk, hop)[:len(y)]
+    return y * gain
+
+
+def apply_tube_warmth(y: np.ndarray, drive: float = 1.35, bias: float = 0.04) -> np.ndarray:
+    """Subtle asymmetric tube-preamp saturation (even harmonics) for warm, organic tone."""
+    if drive <= 1.0:
+        return y
+    shaped = (np.tanh((y + bias) * drive) - math.tanh(bias * drive)) / math.tanh(drive)
+    # Remove any tiny DC offset introduced by asymmetry
+    return shaped - np.mean(shaped)
+
+
+def apply_phrase_end_taper(y: np.ndarray, sr: int, silence_thresh_db: float = -42.0,
+                           min_gap_ms: float = 120.0, taper_ms: float = 200.0) -> np.ndarray:
+    """Apply a smooth cosine fade-out at the end of every vocal phrase (and track end)
+    to prevent abrupt cutoffs that sound like shouting then suddenly stopping."""
+    hop = max(1, int(sr * 0.005))  # 5ms frame
+    n_blk = (len(y) + hop - 1) // hop
+    pad = n_blk * hop - len(y)
+    yp = np.pad(y, (0, pad)) if pad > 0 else y
+    rms = np.sqrt(np.mean(yp.reshape(n_blk, hop) ** 2, axis=1) + 1e-12)
+    thresh = 10.0 ** (silence_thresh_db / 20.0)
+    voiced = rms > thresh
+
+    min_gap_blk = max(1, int(min_gap_ms / 5.0))
+    taper_samples = int(sr * taper_ms / 1000.0)
+    out = y.copy()
+
+    # Find phrase endings: voiced block followed by >= min_gap_blk silent blocks (or end of track)
+    i = 0
+    while i < n_blk:
+        if voiced[i]:
+            while i < n_blk and voiced[i]:
+                i += 1
+            end_blk = i  # first silent block (or n_blk)
+            # Check how long the following silence is
+            j = end_blk
+            while j < n_blk and not voiced[j]:
+                j += 1
+            if (j - end_blk) >= min_gap_blk or j == n_blk:
+                end_sample = min(len(out), end_blk * hop)
+                start_sample = max(0, end_sample - taper_samples)
+                seg_len = end_sample - start_sample
+                if seg_len > 16:
+                    # Smooth half-cosine taper from 1.0 down to 0.12 (natural breathy release)
+                    t = np.linspace(0.0, 1.0, seg_len, dtype=np.float64)
+                    curve = 0.12 + 0.88 * 0.5 * (1.0 + np.cos(math.pi * (t ** 1.35)))
+                    out[start_sample:end_sample] *= curve
+            i = j
+        else:
+            i += 1
+    return out
 
 
 def process_voice(wav: np.ndarray, sr: int, voice_code: str, target_active_db: float = -22.0) -> np.ndarray:
@@ -117,7 +211,7 @@ def process_voice(wav: np.ndarray, sr: int, voice_code: str, target_active_db: f
     prof = VOICE_EQ_PROFILES.get(group, VOICE_EQ_PROFILES["A"])
     x = wav.astype(np.float64)
 
-    sections = [highpass_sos(prof["hpf"], sr)]
+    sections = [highpass_sos(prof["hpf"], sr), lowpass_sos(prof.get("lpf", 12000.0), sr)]
     for fc, g_db, q in prof["peaks"]:
         sections.append(peaking_sos(fc, g_db, q, sr))
     hs_fc, hs_db = prof["highshelf"]
@@ -130,6 +224,16 @@ def process_voice(wav: np.ndarray, sr: int, voice_code: str, target_active_db: f
     cur_rms = float(np.sqrt(np.mean(active ** 2)) + 1e-12) if len(active) else float(np.sqrt(np.mean(y ** 2)) + 1e-12)
     target_rms = 10.0 ** (target_active_db / 20.0)
     y = y * (target_rms / cur_rms)
+    # Step 4 studio vocal channel strip (pure dry, zero reverb):
+    # 1) Split-band de-esser -> 2) Gentle optical compression -> 3) Subtle tube warmth -> 4) Natural phrase-end taper
+    y = deess_signal(y, sr, lo_hz=4600.0, hi_hz=9800.0, thresh_db=-30.0, ratio=3.5, max_cut_db=7.0)
+    y = soft_optical_compress(y, sr, thresh_db=-18.0, ratio=1.6, attack_ms=18.0, release_ms=140.0)
+    y = apply_tube_warmth(y, drive=1.25, bias=0.03)
+    y = apply_phrase_end_taper(y, sr, silence_thresh_db=-42.0, min_gap_ms=120.0, taper_ms=220.0)
+    # Re-normalize active RMS after dynamics so balance stays exact
+    active2 = y[np.abs(y) > 0.008]
+    cur_rms2 = float(np.sqrt(np.mean(active2 ** 2)) + 1e-12) if len(active2) else float(np.sqrt(np.mean(y ** 2)) + 1e-12)
+    y = y * (target_rms / cur_rms2)
     # Gentle soft limiter to round off harsh transients
     peak = float(np.max(np.abs(y)) + 1e-12)
     if peak > 0.92:

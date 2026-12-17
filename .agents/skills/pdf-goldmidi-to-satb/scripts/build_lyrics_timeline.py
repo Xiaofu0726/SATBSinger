@@ -23,15 +23,23 @@ def normalize_tokens(tokens):
             ch = item.strip()
             if not ch:
                 continue
+            phrase_end = ch.endswith("|")
+            if phrase_end:
+                ch = ch[:-1].strip()
             if ch == "-":
-                out.append(("-", "-", True))
+                out.append(("-", "-", True, phrase_end))
             else:
-                out.append((ch, hanzi_to_pinyin(ch), False))
+                out.append((ch, hanzi_to_pinyin(ch), False, phrase_end))
         elif isinstance(item, (list, tuple)) and len(item) >= 2:
             ch = str(item[0]).strip()
+            phrase_end = ch.endswith("|")
+            if phrase_end:
+                ch = ch[:-1].strip()
             py = str(item[1]).strip().lower()
             is_slur = (ch == "-") or (len(item) >= 3 and bool(item[2]))
-            out.append((ch, py, is_slur))
+            if len(item) >= 4:
+                phrase_end = phrase_end or bool(item[3])
+            out.append((ch, py, is_slur, phrase_end))
         else:
             raise ValueError(f"Unsupported token: {item!r}")
     return out
@@ -90,23 +98,23 @@ def flatten_measure_spec(v_name: str, v_spec, notes):
 
 def align_child_from_parent(parent_notes, child_notes, beat_tol=0.05):
     """Map lyrics from a parent voice (e.g. S1) to a divisi voice (e.g. S2) by start_beat."""
-    parent_by_beat = [(n["start_beat"], n["hanzi"], n["pinyin"], n["is_slur"]) for n in parent_notes]
+    parent_by_beat = [(n["start_beat"], n["hanzi"], n["pinyin"], n["is_slur"], n.get("phrase_end", False)) for n in parent_notes]
     aligned = []
     for cn in child_notes:
         sb = cn["start_beat"]
         best = None
         best_dist = beat_tol + 1.0
-        for pb, h, p, sl in parent_by_beat:
+        for pb, h, p, sl, pe in parent_by_beat:
             d = abs(pb - sb)
             if d <= beat_tol and d < best_dist:
-                best = (h, p, sl)
+                best = (h, p, sl, pe)
                 best_dist = d
         if best is not None:
-            h, p, sl = best
+            h, p, sl, pe = best
         else:
             # Extra passing/ornamental note in divisi voice -> treat as slur
-            h, p, sl = "-", "-", True
-        aligned.append({**cn, "hanzi": h, "pinyin": p, "is_slur": sl})
+            h, p, sl, pe = "-", "-", True, False
+        aligned.append({**cn, "hanzi": h, "pinyin": p, "is_slur": sl, "phrase_end": pe})
     return aligned
 
 
@@ -120,8 +128,13 @@ def main():
     grid = json.loads(Path(args.grid).read_text(encoding="utf-8"))
     spec = json.loads(Path(args.spec).read_text(encoding="utf-8"))
 
+    lang = str(spec.get("language") or "zh").strip().lower()
+    voice_pack = str(spec.get("voice_pack") or lang).strip().lower()
+
     timeline = {
         "title": spec.get("title", "Untitled"),
+        "language": lang,
+        "voice_pack": voice_pack,
         "bpm": grid["bpm"],
         "time_signature": grid["time_signature"],
         "measures": f"1-{grid['total_measures']}",
@@ -146,7 +159,7 @@ def main():
             all_errors.extend(errs)
             continue
         out_notes = []
-        for n, (h, p, sl) in zip(notes, tokens):
+        for n, (h, p, sl, pe) in zip(notes, tokens):
             out_notes.append({
                 "index": n["index"],
                 "measure": n["measure"],
@@ -161,6 +174,7 @@ def main():
                 "hanzi": h,
                 "pinyin": p,
                 "is_slur": sl,
+                "phrase_end": pe,
             })
         timeline["voices"][v_name] = {
             "label": v_data["label"],
@@ -197,6 +211,7 @@ def main():
                 "hanzi": n["hanzi"],
                 "pinyin": n["pinyin"],
                 "is_slur": n["is_slur"],
+                "phrase_end": n.get("phrase_end", False),
             })
         timeline["voices"][v_name] = {
             "label": v_data["label"],
@@ -228,6 +243,7 @@ def main():
                 ])
 
     print(f"Wrote {json_path} and {csv_path}")
+    print(f"  Language: {lang} | VoicePack: {voice_pack}")
     for v_name, v_obj in ordered_voices.items():
         slurs = sum(1 for n in v_obj["notes"] if n["is_slur"])
         print(f"  {v_name}: {v_obj['note_count']} notes ({v_obj['note_count'] - slurs} syllables, {slurs} slurs)")

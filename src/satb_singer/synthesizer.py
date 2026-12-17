@@ -301,6 +301,9 @@ def shape_variance(predictions, voice, pitch_midi):
         if 'tension' in result and 'tension_offset' in voice:
             weight = np.clip((db + 50.0) / 16.0, 0.0, 1.0)
             result['tension'] = result['tension'] + weight * float(voice['tension_offset'])
+        if 'breathiness' in result and 'breathiness_offset' in voice:
+            weight = np.clip((db + 50.0) / 16.0, 0.0, 1.0)
+            result['breathiness'] = result['breathiness'] + weight * float(voice['breathiness_offset'])
         if 'soften_above_midi' in voice:
             # Ease into the upper register over six semitones, leaving consonants alone.
             upper = np.clip((pitch_midi - float(voice['soften_above_midi'])) / 6.0, 0.0, 1.0)
@@ -434,7 +437,8 @@ def _run_var_and_acoustic(notes_seg, vb_root, dsconfig, zh_dict, sym_types, pref
         else:
             feeds['spk_embed'] = np.zeros((1, n_frames, emb_dim), dtype=np.float32)
     if 'depth' in in_names:
-        feeds['depth'] = np.array(min(0.6, dsconfig.get('max_depth', 0.6)), dtype=np.float32)
+        req_depth = float(vcfg.get('depth', 1.0))
+        feeds['depth'] = np.array(min(req_depth, float(dsconfig.get('max_depth', 1.0))), dtype=np.float32)
     if 'steps' in in_names:
         feeds['steps'] = np.array(steps, dtype=np.int64)
 
@@ -443,7 +447,31 @@ def _run_var_and_acoustic(notes_seg, vb_root, dsconfig, zh_dict, sym_types, pref
     return wav
 
 
+def resolve_voice_config(timeline_path, config_path=None, registry_path='configs/voice_registry.yaml'):
+    """Resolve language-isolated voice config from timeline's language/voice_pack when config_path is None or 'auto'."""
+    if config_path and str(config_path).lower() != 'auto':
+        return config_path
+    with open(timeline_path, 'r', encoding='utf-8') as f:
+        tl = json.load(f)
+    with open(registry_path, 'r', encoding='utf-8') as f:
+        reg = yaml.safe_load(f)
+    lang = str(tl.get('language') or reg.get('default_language', 'zh')).strip().lower()
+    pack_id = str(tl.get('voice_pack') or lang).strip().lower()
+    packs = reg.get('packs', {})
+    if pack_id not in packs:
+        raise ValueError(f"Unknown voice_pack '{pack_id}' (language='{lang}'). Available packs: {list(packs.keys())}")
+    pack = packs[pack_id]
+    if pack.get('status') == 'placeholder':
+        raise ValueError(f"Voice pack '{pack_id}' ({pack.get('label', '')}) is not configured yet. Please configure its 4 voicebanks in {pack.get('config_4voices')}.")
+    voice_keys = set(tl.get('voices', {}).keys())
+    is_8v = any(k in voice_keys for k in ('S1', 'S2', 'A1', 'A2', 'T1', 'T2', 'B2'))
+    resolved = pack['config_8voices'] if is_8v else pack['config_4voices']
+    print(f"[VoicePack] language={lang}, voice_pack={pack_id} ({'8-voice' if is_8v else '4-voice'}) -> {resolved}", flush=True)
+    return resolved
+
+
 def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None):
+    config_path = resolve_voice_config(timeline_path, config_path)
     with open(timeline_path, 'r', encoding='utf-8') as f:
         tl = json.load(f)
     with open(config_path, 'r', encoding='utf-8') as f:

@@ -3,7 +3,8 @@ sample_rate: 44100
 hop_size: 512
 pad_start_sec: 0.25
 pad_end_sec: 0.5
-steps: 25
+steps: 45
+depth: 1.0
 reverb_wet: 0.22
 vocal_compress: true
 compress_threshold_db: -18.0
@@ -18,6 +19,8 @@ voices:
     gender: 0.0
     gain: 1.45
     pan: -0.2
+    breathiness_offset: 1.5
+    tension_offset: -0.35
     onset_ms:
       zh/ch: 128
       zh/t: 116
@@ -36,6 +39,8 @@ voices:
     gender: 0.0
     gain: 1.45
     pan: -0.2
+    breathiness_offset: 1.5
+    tension_offset: -0.35
     onset_ms:
       zh/ch: 128
       zh/t: 116
@@ -56,6 +61,8 @@ voices:
     gender: -0.35
     gain: 0.85
     pan: 0.2
+    breathiness_offset: 1.5
+    tension_offset: -0.35
   A2:
     tag: ShisakuneA2
     vb_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1
@@ -67,6 +74,8 @@ voices:
     gender: -0.35
     gain: 0.85
     pan: 0.2
+    breathiness_offset: 1.5
+    tension_offset: -0.35
   T1:
     tag: AlemonT1
     vb_rel: T_Alemon\Alemon_CN&EN&JP_v3.5
@@ -77,6 +86,8 @@ voices:
     gender: 0.15
     gain: 0.80
     pan: -0.15
+    breathiness_offset: 1.5
+    tension_offset: -0.35
   T2:
     tag: AlemonT2
     vb_rel: T_Alemon\Alemon_CN&EN&JP_v3.5
@@ -87,6 +98,8 @@ voices:
     gender: 0.15
     gain: 0.80
     pan: -0.15
+    breathiness_offset: 1.5
+    tension_offset: -0.35
   B1:
     tag: AlemonB1
     vb_rel: T_Alemon\Alemon_CN&EN&JP_v3.5
@@ -96,6 +109,8 @@ voices:
     gender: -0.35
     gain: 0.78
     pan: 0.15
+    breathiness_offset: 1.5
+    tension_offset: -0.35
     split_long_ian: true
   B2:
     tag: AlemonB2
@@ -106,4 +121,6 @@ voices:
     gender: -0.45
     gain: 0.78
     pan: 0.15
+    breathiness_offset: 1.5
+    tension_offset: -0.35
     split_long_ian: true

@@ -24,9 +24,10 @@ description: >-
   - `scripts/unpack_bundle.py`：解压 `.lgscore`（也兼容 `.zip` 或 PDF+MIDI 目录），提取 `pages/*.jpg` 与 `manifest.json`，生成 `midi_grid.json`（含精确 `start_sec/end_sec/midi/pitch/box`）和 `bundle_manifest.json`
   - `scripts/build_lyrics_timeline.py`：校验并对齐歌词，生成标准 `lyrics_timeline.json` 与 `lyrics_timeline.csv`
   - `scripts/parallel_synth.py`：实时 CPU/内存自适应调度脚本，将所有声部投入队列动态控制并发量，仅输出各声部原始干声（不混音，交由后处理阶段统一混音）
-- 声库配置：
-  - 四声部（S/A/T/B1）：`configs/satb_voices.yaml`
-  - 八声部（S1/S2/A1/A2/T1/T2/B1/B2）：`configs/satb_8voices.yaml`（各同组声部共用一致参数）
+- 声库配置（按语言隔离，每种语言 4 声库，注册表见 `configs/voice_registry.yaml`）：
+  - 默认自动路由：`--config auto`（根据 `lyrics_timeline.json` 中的 `language` / `voice_pack` 与声部数自动选择对应语言声库组）
+  - 中文普通话（`zh`）：四声部 `configs/voices/zh/satb_4voices.yaml`、八声部 `configs/voices/zh/satb_8voices.yaml`
+  - 其他语言（如 `en` / `ja`）：在 `configs/voices/<lang>/` 下独立维护各自的 4 声库配置
 
 ---
 
@@ -60,6 +61,8 @@ D:\Tools\diffsinger_demo\venv\Scripts\python.exe `
 ```json
 {
   "title": "曲目名称",
+  "language": "zh",
+  "voice_pack": "zh",
   "voices": {
     "S1": {
       "systems": {
@@ -79,6 +82,7 @@ D:\Tools\diffsinger_demo\venv\Scripts\python.exe `
 ```
 
 - 连音线 / 一字多音的后续音符标 `"-"`（自动设为 `is_slur: true`）。
+- **自动按歌词拆分乐句（`phrase_end`）**：识别歌词后，根据歌词语义自动拆分成完整句子（并结合谱面换气记号/休止符），在每句最后一个音符（若句尾有连音则标在最后一个连音 `"-"` 上）末尾加 `"|"`（例如 `"日|"` 或 `"-|"`），脚本会自动剥离 `"|"` 并在 `lyrics_timeline.json` 对应音符写入 `"phrase_end": true`，供后续句尾柔收与乐句表情处理使用。
 - 多音字/特殊读音可用 `["字", "pinyin"]` 显式指定无声调普通话拼音。
 - 同组声部（如 `S2`）共用歌词时直接 `{ "inherit": "S1" }`，按 `start_beat` 自动继承。
 
@@ -94,7 +98,8 @@ D:\Tools\diffsinger_demo\venv\Scripts\python.exe `
   --out-dir <输出目录>
 ```
 
-产出标准合唱合成包：`<输出目录>\lyrics_timeline.json` 与 `<输出目录>\lyrics_timeline.csv`。
+产出标准合唱合成包：`<输出目录>\lyrics_timeline.json`（含顶层 `"language"` 与 `"voice_pack"` 字段，明确告知下一阶段该曲目的语言及应使用的声库组）与 `<输出目录>\lyrics_timeline.csv`。
+阶段一交付时，必须在回复中明确说明：**歌曲语言**与**推荐/指定的声库组（`voice_pack`）**。
 
 > **强制纵向核查（防止页内/行内漏连音）**：生成后必须按 `start_sec` 对主声部（如 `S1 / A1 / T1 / B1`）做**全曲纵向比对**（不可跳过复调段落，因为复调中常夹杂齐唱小节）。凡同一时间点上多数声部为同一汉字、少数声部不同或提前/错位 1 拍的，必须对照原谱复核连音并修正，确认 0 异常错位后再交付或合成音频。
 
