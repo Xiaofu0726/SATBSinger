@@ -11,9 +11,14 @@ from satb_singer.synthesizer import _convert_voice, _resolve_voice_entry
 
 
 class VoiceConversionTests(unittest.TestCase):
-    def test_zh_routes_tenor_and_bass_and_respects_exact_entries(self):
+    def test_zh_routes_soprano_tenor_and_bass_and_respects_exact_entries(self):
         path = Path(__file__).resolve().parents[1] / 'configs/voices/zh.yaml'
         voices = yaml.safe_load(path.read_text(encoding='utf-8'))['voices']
+        for code in ('S', 'S1', 'S2', 'S3'):
+            rvc = _resolve_voice_entry(voices, code)['rvc']
+            self.assertTrue(rvc['model'].endswith('m4_zh_soprano1.pth'))
+            self.assertTrue(rvc['index'].endswith('m4_zh_soprano1.index'))
+            self.assertEqual(rvc['index_rate'], 0.30)
         for code in ('T', 'T1', 'T2', 'T3'):
             rvc = _resolve_voice_entry(voices, code)['rvc']
             self.assertTrue(rvc['model'].endswith('m4_zh_tenor1.pth'))
@@ -22,7 +27,7 @@ class VoiceConversionTests(unittest.TestCase):
         for code in ('B', 'B1', 'B2'):
             self.assertTrue(_resolve_voice_entry(voices, code)['rvc']['model'].endswith('m4_zh_bass1.pth'))
         voices['B2'] = {'tag': 'other'}
-        for code in ('S', 'S1', 'A', 'A1', 'B2'):
+        for code in ('A', 'A1', 'B2'):
             self.assertFalse(_resolve_voice_entry(voices, code).get('rvc'))
 
     @patch('satb_singer.synthesizer.subprocess.run')

@@ -3,18 +3,22 @@ voice_pack: zh
 models_root: D:\Tools\diffsinger_demo\models
 sample_rate: 44100
 hop_size: 512
+# 每个声部可用 dsdur: false 恢复原时长规则。单位为帧（每帧约 11.61 ms）。
+dsdur:
+  onset_cap: 5
+  extended_cap: 9
+  vowel_delay: 1
 pad_start_sec: 0.25
 pad_end_sec: 0.5
 steps: 45
 depth: 1.0
-reverb_wet: 0.22
-vocal_compress: true
-compress_threshold_db: -18.0
-compress_ratio: 2.5
 # 统一 4 基础声部配置：任意子声部（如 S1/S2/S3、A1/A2、T1/T2、B1/B2）自动继承对应 S/A/T/B 参数
 voices:
   S:
-    rvc: null
+    rvc:
+      model: D:\Tools\rvc_models\m4_zh_soprano1\m4_zh_soprano1.pth
+      index: D:\Tools\rvc_models\m4_zh_soprano1\m4_zh_soprano1.index
+      index_rate: 0.30
     tag: ShisakuneSmooth
     vb_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1
     vocoder_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1\dsvocoder\nsf_hifigan.onnx
@@ -25,6 +29,7 @@ voices:
     pan: -0.2
     breathiness_offset: 1.5
     tension_offset: -0.35
+    split_long_ian: true
     onset_ms:
       zh/ch: 128
       zh/t: 116
@@ -48,6 +53,7 @@ voices:
     pan: 0.2
     breathiness_offset: 1.5
     tension_offset: -0.35
+    split_long_ian: true
   T:
     rvc:
       model: D:\Tools\rvc_models\m4_zh_tenor1\m4_zh_tenor1.pth

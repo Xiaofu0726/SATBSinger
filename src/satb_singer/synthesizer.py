@@ -11,6 +11,8 @@ import soundfile as sf
 import yaml
 from scipy.ndimage import gaussian_filter1d
 
+from satb_singer.postprocess import process_voice
+
 
 def _make_ort_session(model_path: str) -> ort.InferenceSession:
     avail = ort.get_available_providers()
@@ -143,7 +145,7 @@ def allocate_phoneme_frames(phs, sym_types, n_frames, frame_sec):
 
 
 def build_sequence(notes, zh_dict, sym_types, ph_map, lang_id, frame_sec, pad_start_sec=0.25, pad_end_sec=0.50,
-                   split_long_ian=False, onset_ms=None):
+                   split_long_ian=False, onset_ms=None, onset_frames=None):
     tokens, langs, durs, pitch_chunks = [], [], [], []
     word_div, word_dur = [], []
     sp_id = resolve_phoneme_id('SP', ph_map)
@@ -158,6 +160,7 @@ def build_sequence(notes, zh_dict, sym_types, ph_map, lang_id, frame_sec, pad_st
     pitch_chunks.append(np.full(pad_start_frames, float(notes[0]['midi']), dtype=np.float32))
 
     cur_frame = 0
+    donor = -1
     n_notes = len(notes)
     i = 0
     while i < n_notes:
@@ -172,6 +175,7 @@ def build_sequence(notes, zh_dict, sym_types, ph_map, lang_id, frame_sec, pad_st
             word_div.append(1)
             word_dur.append(gap)
             pitch_chunks.append(np.full(gap, float(notes[i]['midi']), dtype=np.float32))
+            donor = -1
 
         py = notes[i]['pinyin'].lower()
         phs = list(zh_dict[py])
@@ -196,8 +200,15 @@ def build_sequence(notes, zh_dict, sym_types, ph_map, lang_id, frame_sec, pad_st
             pitch_chunks.append(p_seg)
 
         ph_frames = allocate_phoneme_frames(phs, sym_types, chain_total_frames, frame_sec)
-        # Start selected Mandarin consonants earlier, keeping the vowel on its original frame.
-        if onset_ms and len(phs) == 2 and phs[0] in onset_ms:
+        if onset_frames is not None and i in onset_frames:
+            head, advance = onset_frames[i]
+            # Take time from the preceding vowel, never from a split /ian/ nasal tail.
+            advance = min(advance, max(0, durs[donor] - 1))
+            head = min(head, chain_total_frames + advance - 1)
+            durs[donor] -= advance
+            word_dur[-1] -= advance
+            ph_frames = [head, chain_total_frames + advance - head]
+        elif onset_ms and len(phs) == 2 and phs[0] in onset_ms:
             target = round(onset_ms[phs[0]] / (1000 * frame_sec))
             extra = min(target - ph_frames[0], durs[-1] // 4)
             if extra > 0:
@@ -205,10 +216,16 @@ def build_sequence(notes, zh_dict, sym_types, ph_map, lang_id, frame_sec, pad_st
                 word_dur[-1] -= extra
                 ph_frames[0] += extra
         # Alemon: sustain the vowel and reserve only the final ~100 ms for /n/.
-        if split_long_ian and phs[-1] == 'zh/ian' and chain_total_frames * frame_sec > 1.4:
+        donor = -1
+        if split_long_ian and phs[-1] == 'zh/ian' and chain_total_frames * frame_sec > 0.8:
+            donor = -2
             tail = max(1, round(0.10 / frame_sec))
             phs[-1:] = ['zh/ie', 'zh/n']
             ph_frames[-1:] = [ph_frames[-1] - tail, tail]
+        elif split_long_ian and phs[-1] == 'zh/ia' and chain_total_frames * frame_sec > 1.2:
+            glide = max(1, min(ph_frames[-1] - 1, round(0.07 / frame_sec)))
+            phs[-1:] = ['zh/i', 'zh/a']
+            ph_frames[-1:] = [glide, ph_frames[-1] - glide]
         word_div.append(len(phs))
         word_dur.append(int(sum(ph_frames)))
         for p, df in zip(phs, ph_frames):
@@ -237,6 +254,93 @@ def build_sequence(notes, zh_dict, sym_types, ph_map, lang_id, frame_sec, pad_st
         np.array([word_div], dtype=np.int64),
         np.array([word_dur], dtype=np.int64),
     )
+
+
+def _load_duration_model(vb_root, settings, frame_sec, voice):
+    if settings is False or settings is None:
+        return None
+    if settings is True:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise ValueError('dsdur must be a mapping or boolean')
+    try:
+        model = DurationModel(Path(vb_root) / 'dsdur', settings, frame_sec)
+    except FileNotFoundError as exc:
+        print(f'[{voice}] Missing dsdur file, using legacy timing: {exc}', flush=True)
+        return None
+    print(f'[{voice}] dsdur enabled ({model.cap}/{model.extended} frames, '
+          f'vowel delay {model.delay})', flush=True)
+    return model
+
+
+class DurationModel:
+    """One pair of ONNX sessions per voice, one timing plan per phrase."""
+
+    def __init__(self, folder, settings, frame_sec):
+        with open(folder / 'dsconfig.yaml', encoding='utf-8') as f:
+            cfg = yaml.safe_load(f)
+        if not np.isclose(cfg['hop_size'] / cfg['sample_rate'], frame_sec):
+            raise ValueError(f'Incompatible duration model frame rate: {folder}')
+        self.frame_sec = frame_sec
+        self.cap = int(settings.get('onset_cap', 3))
+        self.extended = int(settings.get('extended_cap', 4))
+        self.delay = int(settings.get('vowel_delay', 1))
+        if min(self.cap, self.extended) < 2 or self.delay < 0:
+            raise ValueError('Invalid dsdur onset limits')
+        self.mapping = load_phoneme_map(folder, cfg['phonemes'])
+        self.lang = load_lang_id(folder, cfg)
+        encoder, predictor = folder / cfg['linguistic'], folder / cfg['dur']
+        for path in (encoder, predictor):
+            if not path.is_file():
+                raise FileNotFoundError(path)
+        self.encoder = _make_ort_session(str(encoder))
+        self.predictor = _make_ort_session(str(predictor))
+
+    def plan(self, notes, lexicon, types, pad_start, pad_end):
+        # Predict on unsplit syllables, before any onset anticipation or /ian/ edits.
+        tokens, langs, _, _, _, div, lengths = build_sequence(
+            notes, lexicon, types, self.mapping, self.lang, self.frame_sec, pad_start, pad_end)
+        starts = np.cumsum(div[0]) - div[0]
+        sung = np.flatnonzero(tokens[0, starts] != resolve_phoneme_id('SP', self.mapping))
+        indices = [i for i, n in enumerate(notes) if not n['is_slur']]
+        if len(sung) != len(indices):
+            raise ValueError('dsdur syllables do not match the score')
+        # Rests have MIDI 0. A slur uses its first pitch only for duration inference.
+        midi = np.zeros_like(lengths[0])
+        midi[sung] = [notes[i]['midi'] for i in indices]
+        feeds = dict(tokens=tokens, word_div=div, word_dur=lengths)
+        if self.lang is not None:
+            feeds['languages'] = langs
+        enc, mask = self.encoder.run(['encoder_out', 'x_masks'], feeds)
+        pred, = self.predictor.run(['ph_dur_pred'], dict(
+            encoder_out=enc, x_masks=mask, ph_midi=np.repeat(midi, div[0])[None, :]))
+        if pred.shape != tokens.shape or not np.isfinite(pred).all():
+            raise ValueError('Invalid dsdur output')
+        plan = {}
+        for i, j in zip(indices, sung):
+            if div[0, j] != 2:
+                continue
+            phones = lexicon[notes[i]['pinyin'].lower()]
+            if types.get(phones[0]) == 'vowel' and phones[0] not in GLIDE_PHONEMES:
+                continue
+            pair = pred[0, starts[j]:starts[j]+2]
+            if np.min(pair) <= 0:
+                continue
+            # Normalize to the written syllable, then compress the model's long tail.
+            ms = lengths[0, j] * pair[0] / pair.sum() * self.frame_sec * 1000
+            ph0 = phones[0].split('/')[-1]
+            if ph0 in ('ch', 'sh', 'q', 'x', 's', 'f', 'h', 'k', 'p', 'm'):
+                raw_frames = round(ms / (self.frame_sec * 1000))
+                head = int(np.clip(raw_frames, min(5, self.extended), self.extended))
+            elif ph0 in ('t', 'c', 'j', 'zh', 'z', 'w', 'y'):
+                raw_frames = round(ms / (self.frame_sec * 1000))
+                mid_cap = min(self.extended, max(self.cap, 6))
+                head = int(np.clip(raw_frames, min(4, mid_cap), mid_cap))
+            else:
+                min_head = min(self.cap, 4 if ph0 in ('b', 'd', 'g') else 3)
+                head = int(np.clip(round(3.65 + 1.4 * np.log2(ms / 100)), min_head, self.cap))
+            plan[i] = (head, max(0, head - self.delay))
+        return plan
 
 
 def predict_variance(vb_root, notes, zh_dict, sym_types, preferred_spk, frame_sec, pad_start_sec, pad_end_sec,
@@ -318,34 +422,6 @@ def shape_variance(predictions, voice, pitch_midi):
     return result
 
 
-def simple_hall_reverb(stereo, sr=44100, wet=0.22):
-    delays_ms = [29.7, 37.1, 41.1, 43.7, 53.3, 61.9]
-    decays = [0.74, 0.71, 0.68, 0.66, 0.62, 0.58]
-    n = stereo.shape[0]
-    tail = int(sr * 1.5)
-    out = np.zeros((n + tail, 2), dtype=np.float32)
-    out[:n] = stereo
-    rev = np.zeros_like(out)
-    for ch in range(2):
-        sig = np.pad(stereo[:, ch], (0, tail))
-        acc = np.zeros_like(sig)
-        for dms, g in zip(delays_ms, decays):
-            d = int(sr * (dms + ch * 1.7) / 1000.0)
-            y = np.zeros_like(sig)
-            for k in range(1, 14):
-                shift = k * d
-                if shift >= len(sig):
-                    break
-                y[shift:] += (g ** k) * sig[:-shift]
-            acc += y
-        rev[:, ch] = gaussian_filter1d(acc / len(delays_ms), sigma=2.5)
-    mixed = (1.0 - wet) * out + wet * rev
-    peak = np.max(np.abs(mixed)) + 1e-8
-    if peak > 0.95:
-        mixed = mixed * (0.95 / peak)
-    return mixed
-
-
 def _phrase_releases(notes, zh_dict, sym_types):
     """Separate sustained vowel entrances after text, preserving vowel-only phrases."""
     def vowel_entry(note):
@@ -399,13 +475,14 @@ def split_note_phrases(notes, min_phrase_sec=8.0, max_phrase_sec=22.0, min_gap_s
 def _run_var_and_acoustic(notes_seg, vb_root, dsconfig, zh_dict, sym_types, preferred_spk,
                           vcfg, frame_sec, pad_start, pad_end, steps,
                           ling_sess, var_sess, vcfg_ds, v_ph_map, v_lang_id, v_spk_emb,
-                          ac_sess, ac_ph_map, ac_lang_id, ac_spk_emb, voc_sess):
+                          ac_sess, ac_ph_map, ac_lang_id, ac_spk_emb, voc_sess, duration_model=None):
     split_long_ian = vcfg.get('split_long_ian', False)
     onset_ms = vcfg.get('onset_ms')
+    plan = duration_model.plan(notes_seg, zh_dict, sym_types, pad_start, pad_end) if duration_model else None
 
     # 1. dsvariance
     v_tokens, v_langs, v_durs, v_pitch_midi, _, v_word_div, v_word_dur = build_sequence(
-        notes_seg, zh_dict, sym_types, v_ph_map, v_lang_id, frame_sec, pad_start, pad_end, split_long_ian, onset_ms
+        notes_seg, zh_dict, sym_types, v_ph_map, v_lang_id, frame_sec, pad_start, pad_end, split_long_ian, onset_ms, plan
     )
     vn_frames = v_pitch_midi.shape[1]
     ling_in = {i.name: i for i in ling_sess.get_inputs()}
@@ -446,7 +523,7 @@ def _run_var_and_acoustic(notes_seg, vb_root, dsconfig, zh_dict, sym_types, pref
 
     # 2. acoustic
     tokens, langs, durs, pitch_midi, f0, _, _ = build_sequence(
-        notes_seg, zh_dict, sym_types, ac_ph_map, ac_lang_id, frame_sec, pad_start, pad_end, split_long_ian, onset_ms
+        notes_seg, zh_dict, sym_types, ac_ph_map, ac_lang_id, frame_sec, pad_start, pad_end, split_long_ian, onset_ms, plan
     )
     var_preds = shape_variance(var_preds, vcfg, pitch_midi)
     n_frames = f0.shape[1]
@@ -521,9 +598,18 @@ def _convert_voice(wav, sr, voice, rvc, config_path):
 
     script = (Path(__file__).resolve().parents[2] / '.agents' / 'skills'
               / 'rvc-choir-voice-train' / 'scripts' / 'rvc_convert_stem.py')
-    python = rvc.get('python', r'D:\Tools\rvc_train_venv\Scripts\python.exe')
+    python = rvc.get('python') or os.environ.get('SATB_RVC_PYTHON')
+    if not python:
+        for candidate in (r'D:\Tools\rvc_infer_venv\Scripts\python.exe',
+                          r'D:\Tools\rvc_train_venv\Scripts\python.exe'):
+            if os.path.isfile(candidate):
+                python = candidate
+                break
+        else:
+            python = r'D:\Tools\rvc_infer_venv\Scripts\python.exe'
     cmd = [python, str(script), '--device', rvc.get('device', 'cuda:0'),
-           '--index-rate', str(rvc.get('index_rate', 0.30) if rvc.get('index') else 0)]
+           '--index-rate', str(rvc.get('index_rate', 0.30) if rvc.get('index') else 0),
+           '--protect', str(rvc.get('protect', 0.50))]
     for key in ('model', 'index'):
         if rvc.get(key):
             path = (Path(config_path).parent / rvc[key]).resolve()
@@ -564,6 +650,9 @@ def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None, ski
     total_sec = float(tl.get('total_seconds', 0.0))
 
     target_voices = voices_filter or list(tl['voices'].keys())
+    song_end = max([total_sec] + [part['notes'][-1]['end_sec'] for part in tl['voices'].values()
+                                 if part['notes']])
+    total_samples = round((pad_start + song_end + pad_end) * sr)
     wavs = {}
 
     for v in target_voices:
@@ -581,6 +670,8 @@ def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None, ski
 
         zh_dict, sym_types = load_zh_dict(vb_root)
         notes = _phrase_releases(notes, zh_dict, sym_types)
+        settings = vcfg.get('dsdur', cfg.get('dsdur'))
+        duration_model = _load_duration_model(vb_root, settings, frame_sec, v)
         v_ph_map = load_phoneme_map(var_dir, vcfg_ds['phonemes'])
         v_lang_id = load_lang_id(var_dir, vcfg_ds)
         v_spk_emb = load_spk_embed(var_dir, vcfg_ds, preferred_spk)
@@ -601,11 +692,11 @@ def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None, ski
                 notes, vb_root, dsconfig, zh_dict, sym_types, preferred_spk,
                 vcfg, frame_sec, pad_start, pad_end, steps,
                 ling_sess, var_sess, vcfg_ds, v_ph_map, v_lang_id, v_spk_emb,
-                ac_sess, ac_ph_map, ac_lang_id, ac_spk_emb, voc_sess
+                ac_sess, ac_ph_map, ac_lang_id, ac_spk_emb, voc_sess, duration_model
             )
+            # Single-phrase stems can end early or have hop-rounded trailing padding.
+            wav = np.pad(wav[:total_samples], (0, max(0, total_samples - len(wav))))
         else:
-            song_end = max(total_sec, notes[-1]['end_sec'])
-            total_samples = int(round((pad_start + song_end + pad_end) * sr))
             wav = np.zeros(total_samples, dtype=np.float32)
             seg_pad_s = 0.25
             seg_pad_e = 0.35
@@ -622,7 +713,7 @@ def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None, ski
                     shifted, vb_root, dsconfig, zh_dict, sym_types, preferred_spk,
                     vcfg, frame_sec, seg_pad_s, seg_pad_e, steps,
                     ling_sess, var_sess, vcfg_ds, v_ph_map, v_lang_id, v_spk_emb,
-                    ac_sess, ac_ph_map, ac_lang_id, ac_spk_emb, voc_sess
+                    ac_sess, ac_ph_map, ac_lang_id, ac_spk_emb, voc_sess, duration_model
                 )
                 # Place segment so its t=0 aligns with (pad_start + offset_sec)
                 dest_start = int(round((pad_start + offset_sec) * sr)) - pad_s_samples
@@ -641,22 +732,53 @@ def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None, ski
                     wav[dest_start:dest_start + copy_len] += chunk
                 print(f'[{v}] Phrase {p_idx}/{len(phrases)} ({offset_sec:.1f}s - {p_notes[-1]["end_sec"]:.1f}s) done', flush=True)
 
-        del ling_sess, var_sess, ac_sess, voc_sess
+        del duration_model, ling_sess, var_sess, ac_sess, voc_sess
         gc.collect()
 
         peak = np.max(np.abs(wav)) + 1e-8
         if peak > 0.95:
             wav = wav * (0.95 / peak)
 
-        if not skip_rvc:
-            wav = _convert_voice(wav, sr, v, vcfg.get('rvc'), config_path)
-        out_path = os.path.join(out_dir, f'{v}_{vcfg["tag"]}_dry.wav')
-        sf.write(out_path, wav, sr)
-        print(f'[{v}] Saved {out_path} ({len(wav)/sr:.2f}s)', flush=True)
         wavs[v] = wav
 
+    _finish_voices(wavs, cfg, config_path, Path(out_dir), skip_rvc)
+
+
+def _finish_voices(wavs, cfg, config_path, out_dir, skip_rvc=False):
+    """Consume the current run's aligned stems in place, one stage at a time."""
+    sr = int(cfg.get('sample_rate', 44100))
+    voices = {v: _resolve_voice_entry(cfg['voices'], v) for v in wavs}
+    dry_paths = {v: out_dir / f'{v}_{voice["tag"]}_dry.wav' for v, voice in voices.items()}
+    conversions = {v: voice['rvc'] for v, voice in voices.items()
+                   if not skip_rvc and (voice.get('rvc') or {}).get('model')}
+
+    # Archive all synthesis results before launching any external converter.
+    (out_dir / 'raw').mkdir(parents=True, exist_ok=True)
+    for v, dry in dry_paths.items():
+        path = out_dir / 'raw' / dry.name
+        sf.write(path, wavs[v], sr, subtype='FLOAT')
+        print(f'[{v}] Saved {path}', flush=True)
+
+    for v, dry in dry_paths.items():
+        if v in conversions:
+            wavs[v] = _convert_voice(wavs[v], sr, v, conversions[v], config_path)
+        # Keep the existing root-level inputs for standalone reprocessing.
+        sf.write(dry, wavs[v], sr, subtype='FLOAT')
+
+    for folder in ('wav', 'mp3'):
+        (out_dir / folder).mkdir(exist_ok=True)
+    for v, dry in wavs.items():
+        processed = process_voice(dry, sr, v)
+        if processed.shape != dry.shape or not np.isfinite(processed).all():
+            raise ValueError(f'[{v}] Invalid post-processed audio')
+        wavs[v] = processed
+        sf.write(out_dir / 'wav' / f'{v}.wav', processed, sr, subtype='FLOAT')
+        sf.write(out_dir / 'mp3' / f'{v}.mp3', processed, sr, format='MP3', subtype='MPEG_LAYER_III')
+        print(f'[{v}] Post-processed WAV and MP3 saved', flush=True)
+
     if len(wavs) > 1:
-        mix_stems(wavs, cfg, out_dir)
+        mix = mix_stems(wavs, cfg, out_dir)
+        sf.write(out_dir / 'mp3' / 'SATB_mix.mp3', mix, sr, format='MP3', subtype='MPEG_LAYER_III')
 
 
 def _active_rms(w, thresh=0.008):
@@ -668,50 +790,23 @@ def _active_rms(w, thresh=0.008):
     return float(np.sqrt(np.mean(w ** 2)) + 1e-8)
 
 
-def compress_vocal(w, sr=44100, threshold_db=-18.0, ratio=2.5):
-    """Gentle RMS vocal compressor to stabilize phrase dynamics before mixing."""
-    w = np.asarray(w, dtype=np.float32)
-    rms = _active_rms(w)
-    norm = w / rms * 0.10  # normalize active vocal level to -20 dBFS before thresholding
-    win = max(1, int(sr * 0.025))
-    env = np.sqrt(gaussian_filter1d(norm ** 2, sigma=win) + 1e-12)
-    env_db = 20.0 * np.log10(env + 1e-8)
-    over_db = np.maximum(env_db - threshold_db, 0.0)
-    gain_db = -over_db * (1.0 - 1.0 / ratio)
-    gain = 10.0 ** (gain_db / 20.0)
-    return (norm * gain).astype(np.float32)
-
-
 def mix_stems(wavs, cfg, out_dir):
-    """Mix aligned dry stems with the same settings as a full synthesis run."""
+    """Balance finished mono tracks once, without further compression or reverb."""
     sr = int(cfg.get('sample_rate', 44100))
-    reverb_wet = float(cfg.get('reverb_wet', 0.22))
-    use_compress = bool(cfg.get('vocal_compress', False))
-    comp_thresh = float(cfg.get('compress_threshold_db', -18.0))
-    comp_ratio = float(cfg.get('compress_ratio', 2.5))
-    if wavs:
-        max_len = max(len(w) for w in wavs.values())
-        dry_mix = np.zeros((max_len, 2), dtype=np.float32)
-        for v, w in wavs.items():
-            vcfg = _resolve_voice_entry(cfg['voices'], v)
-            if len(w) < max_len:
-                w = np.pad(w, (0, max_len - len(w)))
-            if use_compress:
-                w = compress_vocal(w, sr, threshold_db=comp_thresh, ratio=comp_ratio)
-            rms = _active_rms(w)
-            w = w * (0.10 / rms) * float(vcfg.get('gain', 1.0))
-            pan = float(vcfg.get('pan', 0.0))
-            dry_mix[:, 0] += w * np.cos((pan + 1) * np.pi / 4)
-            dry_mix[:, 1] += w * np.sin((pan + 1) * np.pi / 4)
-        peak = np.max(np.abs(dry_mix)) + 1e-8
-        if peak > 0.92:
-            dry_mix = dry_mix * (0.92 / peak)
+    if not wavs:
+        return None
+    mix = np.zeros((max(map(len, wavs.values())), 2), dtype=np.float32)
+    for v, w in wavs.items():
+        voice = _resolve_voice_entry(cfg['voices'], v)
+        level = (0.10 / _active_rms(w)) * float(voice.get('gain', 1.0))
+        angle = (float(voice.get('pan', 0.0)) + 1) * np.pi / 4
+        mix[:len(w), 0] += w * (level * np.cos(angle))
+        mix[:len(w), 1] += w * (level * np.sin(angle))
+    peak = np.max(np.abs(mix))
+    if peak > 0.92:
+        mix *= 0.92 / peak
 
-        dry_path = os.path.join(out_dir, 'SATB_dry_mix.wav')
-        sf.write(dry_path, dry_mix, sr)
-        print(f'Saved {dry_path}')
-
-        rev_mix = simple_hall_reverb(dry_mix, sr, wet=reverb_wet)
-        rev_path = os.path.join(out_dir, 'SATB_hall_reverb_mix.wav')
-        sf.write(rev_path, rev_mix, sr)
-        print(f'Saved {rev_path}')
+    path = Path(out_dir) / 'SATB_dry_mix.wav'
+    sf.write(path, mix, sr, subtype='FLOAT')
+    print(f'Saved {path}')
+    return mix

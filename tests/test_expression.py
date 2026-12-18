@@ -55,7 +55,7 @@ class ExpressionTests(unittest.TestCase):
             bass_gain = spectrum[110] / normalized_amplitude(originals['B1'], 110)
             soprano_gain = spectrum[440] / normalized_amplitude(originals['S'], 440)
             self.assertAlmostEqual(bass_gain / soprano_gain, .74, places=4)
-            self.assertTrue((Path(folder) / 'SATB_hall_reverb_mix.wav').exists())
+            self.assertFalse((Path(folder) / 'SATB_hall_reverb_mix.wav').exists())
         for key in waves:
             np.testing.assert_array_equal(waves[key], originals[key])
 
