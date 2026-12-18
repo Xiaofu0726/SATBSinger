@@ -183,6 +183,8 @@ def parse_lgscore(bundle_path: Path, work_dir: Path, detail_voices):
                 "T": (20, 155, 70),
                 "B": (145, 50, 200),
             }
+            dense_dir = ann_dir / "dense"
+            dense_pages = []
             by_pg_all = {}
             for v in detail_voices:
                 if v not in voices:
@@ -214,7 +216,46 @@ def parse_lgscore(bundle_path: Path, work_dir: Path, detail_voices):
                     ly = max(0, y_top - 11 - (idx_i % 2) * 10)
                     draw.text((cx - 8, ly), f"{n['index']}", fill=color)
                 im.save(ann_dir / f"all_p{pg:02d}.jpg", quality=90)
+
+                # Crop high-res zoom images directly from the already-annotated page for dense systems
+                # (drawing first then cropping guarantees 100% identical coordinate mapping).
+                sys_groups = {}
+                for v, n in items:
+                    sk = n.get("system", f"p{pg:02d}_s1")
+                    sys_groups.setdefault(sk, []).append((v, n))
+                for sk, s_items in sorted(sys_groups.items()):
+                    per_v = {}
+                    for v, n in s_items:
+                        per_v.setdefault(v, []).append(n)
+                    is_dense = False
+                    for v_notes in per_v.values():
+                        cxs = sorted((n["box"][0] + n["box"][2]) * 0.5 for n in v_notes)
+                        min_dx = min((cxs[i + 1] - cxs[i] for i in range(len(cxs) - 1)), default=1.0)
+                        if min_dx < 0.026 or len(v_notes) >= 18:
+                            is_dense = True
+                            break
+                    if not is_dense:
+                        continue
+                    dense_dir.mkdir(parents=True, exist_ok=True)
+                    min_x1 = min(n["box"][0] for _, n in s_items)
+                    max_x2 = max(n["box"][2] for _, n in s_items)
+                    min_y1 = min(n["box"][1] for _, n in s_items)
+                    max_y2 = max(n["box"][3] for _, n in s_items)
+                    cx1 = max(0, int((min_x1 - 0.04) * w))
+                    cx2 = min(w, int((max_x2 + 0.04) * w))
+                    cy1 = max(0, int((min_y1 - 0.035) * h))
+                    cy2 = min(h, int((max_y2 + 0.048) * h))
+                    crop_path = dense_dir / f"{sk}.jpg"
+                    im.crop((cx1, cy1, cx2, cy2)).save(crop_path, quality=94)
+                    dense_pages.append(str(crop_path))
             print(f"Saved merged annotated overlay pages -> {ann_dir}")
+            if dense_pages:
+                print(f"Saved {len(dense_pages)} dense-system zoom crops -> {dense_dir}: "
+                      + ", ".join(Path(p).name for p in dense_pages))
+                manifest["dense_zoom_pages"] = dense_pages
+                (work_dir / "bundle_manifest.json").write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
         except Exception as exc:
             raise RuntimeError(f"Failed to render annotated overlay pages (Pillow required): {exc}") from exc
 

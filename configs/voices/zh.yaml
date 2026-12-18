@@ -14,6 +14,7 @@ compress_ratio: 2.5
 # 统一 4 基础声部配置：任意子声部（如 S1/S2/S3、A1/A2、T1/T2、B1/B2）自动继承对应 S/A/T/B 参数
 voices:
   S:
+    rvc: null
     tag: ShisakuneSmooth
     vb_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1
     vocoder_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1\dsvocoder\nsf_hifigan.onnx
@@ -34,6 +35,7 @@ voices:
       zh/g: 81
       zh/d: 81
   A:
+    rvc: null
     tag: Shisakune
     vb_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1
     vocoder_rel: A_Shisakune\Shisakune-Demo_CN&EN&JP_v4.5.1\dsvocoder\nsf_hifigan.onnx
@@ -47,6 +49,10 @@ voices:
     breathiness_offset: 1.5
     tension_offset: -0.35
   T:
+    rvc:
+      model: D:\Tools\rvc_models\m4_zh_tenor1\m4_zh_tenor1.pth
+      index: D:\Tools\rvc_models\m4_zh_tenor1\m4_zh_tenor1.index
+      index_rate: 0.30
     tag: Alemon
     vb_rel: T_Alemon\Alemon_CN&EN&JP_v3.5
     vocoder_rel: T_Alemon\Alemon_CN&EN&JP_v3.5\dsvocoder\nsf_hifigan.onnx
@@ -59,6 +65,10 @@ voices:
     breathiness_offset: 1.5
     tension_offset: -0.35
   B:
+    rvc:
+      model: D:\Tools\rvc_models\m4_zh_bass1\m4_zh_bass1.pth
+      index: D:\Tools\rvc_models\m4_zh_bass1\m4_zh_bass1.index
+      index_rate: 0.30
     tag: AlemonBass
     vb_rel: T_Alemon\Alemon_CN&EN&JP_v3.5
     vocoder_rel: T_Alemon\Alemon_CN&EN&JP_v3.5\dsvocoder\nsf_hifigan.onnx

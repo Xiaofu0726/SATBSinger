@@ -171,39 +171,93 @@ def parse_lgscore(bundle_path: Path, work_dir: Path, detail_voices):
     print("Voices:", ", ".join(f"{v}({obj['note_count']})" for v, obj in voices.items()))
 
     if detail_voices:
-        # Render annotated overlay pages with note #index & vertical guide lines for visual alignment
+        # Render one merged color-coded overlay page per score page (S=red, A=blue, T=green, B=purple)
         try:
             from PIL import Image, ImageDraw
             ann_dir = work_dir / "annotated_pages"
             ann_dir.mkdir(parents=True, exist_ok=True)
             page_img_map = {int(p.stem): p for p in pages if p.stem.isdigit()}
+            voice_colors = {
+                "S": (220, 40, 40),
+                "A": (30, 100, 220),
+                "T": (20, 155, 70),
+                "B": (145, 50, 200),
+            }
+            dense_dir = ann_dir / "dense"
+            dense_pages = []
+            by_pg_all = {}
             for v in detail_voices:
                 if v not in voices:
                     continue
-                by_pg = {}
                 for n in voices[v]["notes"]:
                     if n.get("box"):
-                        by_pg.setdefault(n["page"], []).append(n)
-                for pg, pnotes in sorted(by_pg.items()):
-                    src_img = page_img_map.get(pg)
-                    if not src_img:
+                        by_pg_all.setdefault(n["page"], []).append((v, n))
+            for pg, items in sorted(by_pg_all.items()):
+                src_img = page_img_map.get(pg)
+                if not src_img:
+                    continue
+                im = Image.open(src_img).convert("RGB")
+                w, h = im.size
+                draw = ImageDraw.Draw(im)
+                # Group per voice for alternating label stagger
+                voice_counts = {}
+                for v, n in items:
+                    idx_i = voice_counts.get(v, 0)
+                    voice_counts[v] = idx_i + 1
+                    color = voice_colors.get(v[0].upper(), (200, 0, 0))
+                    x1, y1, x2, y2 = n["box"]
+                    cx = int(((x1 + x2) * 0.5) * w)
+                    cy = int(((y1 + y2) * 0.5) * h)
+                    # Point down to just above the lyric line without crossing the character strokes
+                    y_top = max(0, cy - 12)
+                    y_bot = min(h - 1, cy + int(0.022 * h))
+                    draw.line([(cx, y_top), (cx, y_bot)], fill=color, width=1)
+                    draw.ellipse([(cx - 2, y_bot - 2), (cx + 2, y_bot + 2)], fill=color)
+                    ly = max(0, y_top - 11 - (idx_i % 2) * 10)
+                    draw.text((cx - 8, ly), f"{n['index']}", fill=color)
+                im.save(ann_dir / f"all_p{pg:02d}.jpg", quality=90)
+
+                # Crop high-res zoom images directly from the already-annotated page for dense systems
+                # (drawing first then cropping guarantees 100% identical coordinate mapping).
+                sys_groups = {}
+                for v, n in items:
+                    sk = n.get("system", f"p{pg:02d}_s1")
+                    sys_groups.setdefault(sk, []).append((v, n))
+                for sk, s_items in sorted(sys_groups.items()):
+                    per_v = {}
+                    for v, n in s_items:
+                        per_v.setdefault(v, []).append(n)
+                    is_dense = False
+                    for v_notes in per_v.values():
+                        cxs = sorted((n["box"][0] + n["box"][2]) * 0.5 for n in v_notes)
+                        min_dx = min((cxs[i + 1] - cxs[i] for i in range(len(cxs) - 1)), default=1.0)
+                        if min_dx < 0.026 or len(v_notes) >= 18:
+                            is_dense = True
+                            break
+                    if not is_dense:
                         continue
-                    im = Image.open(src_img).convert("RGB")
-                    w, h = im.size
-                    draw = ImageDraw.Draw(im)
-                    for idx_i, n in enumerate(pnotes):
-                        bx, by, bw, bh = n["box"]
-                        cx = int((bx + bw * 0.5) * w)
-                        cy = int((by + bh * 0.5) * h)
-                        # Draw subtle vertical guide line down to the lyric line below the staff
-                        draw.line([(cx, max(0, cy - 18)), (cx, min(h - 1, cy + int(0.055 * h)))], fill=(220, 40, 40), width=1)
-                        # Stagger label y slightly to avoid overlap on dense notes
-                        ly = max(0, cy - 28 - (idx_i % 2) * 11)
-                        draw.text((cx - 10, ly), f"#{n['index']}", fill=(200, 0, 0))
-                    im.save(ann_dir / f"{v}_p{pg:02d}.jpg", quality=88)
-            print(f"Saved annotated overlay pages -> {ann_dir}")
+                    dense_dir.mkdir(parents=True, exist_ok=True)
+                    min_x1 = min(n["box"][0] for _, n in s_items)
+                    max_x2 = max(n["box"][2] for _, n in s_items)
+                    min_y1 = min(n["box"][1] for _, n in s_items)
+                    max_y2 = max(n["box"][3] for _, n in s_items)
+                    cx1 = max(0, int((min_x1 - 0.04) * w))
+                    cx2 = min(w, int((max_x2 + 0.04) * w))
+                    cy1 = max(0, int((min_y1 - 0.035) * h))
+                    cy2 = min(h, int((max_y2 + 0.048) * h))
+                    crop_path = dense_dir / f"{sk}.jpg"
+                    im.crop((cx1, cy1, cx2, cy2)).save(crop_path, quality=94)
+                    dense_pages.append(str(crop_path))
+            print(f"Saved merged annotated overlay pages -> {ann_dir}")
+            if dense_pages:
+                print(f"Saved {len(dense_pages)} dense-system zoom crops -> {dense_dir}: "
+                      + ", ".join(Path(p).name for p in dense_pages))
+                manifest["dense_zoom_pages"] = dense_pages
+                (work_dir / "bundle_manifest.json").write_text(
+                    json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
+                )
         except Exception as exc:
-            print(f"Warning: skipped annotated overlay rendering ({exc})")
+            raise RuntimeError(f"Failed to render annotated overlay pages (Pillow required): {exc}") from exc
 
         for v in detail_voices:
             if v not in voices:

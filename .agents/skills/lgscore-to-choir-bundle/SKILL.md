@@ -40,8 +40,8 @@ D:\Tools\diffsinger_demo\venv\Scripts\python.exe `
 
 ### 第 2 步（AI 视觉识别）：看图对齐歌词、拆分乐句并标注语言
 
-1. **只读有音符的页**：根据第 1 步输出的 `midi_grid.json` 跳过无音符页，用 `read_file` 逐页读取 `<工作目录>\annotated_pages\<声部>_p<页码>.jpg`。
-2. 编写 `<工作目录>\lyrics_spec.json`（推荐按 `"systems": {"p01_s1": [...]}` 分行对齐）：
+1. **只读有音符的页（密集行必看高清放大图）**：根据第 1 步输出的 `midi_grid.json` 跳过无音符页，用 `read_file` 逐页读取 `<工作目录>\annotated_pages\all_p<页码>.jpg`。凡脚本自动生成的密集行放大图 `<工作目录>\annotated_pages\dense\<system>.jpg`，**必须**直接读取对应高清放大图核对连音弧与引导线落点，杜绝整页缩放下看错位。
+2. 编写 `<工作目录>\lyrics_spec.json`（按 `"systems"` 分行对齐；**复调或含连音的声部必须使用带 `#序号` 的键值映射** `{"1": "疑", "2": "惑", ...}`，强制逐号对照图上引导竖线填写，严禁写纯数组时靠随手补 `"-"` 凑总数；简单齐唱行也兼容纯数组）：
 
 ```json
 {
@@ -51,7 +51,7 @@ D:\Tools\diffsinger_demo\venv\Scripts\python.exe `
   "voices": {
     "S1": {
       "systems": {
-        "p01_s1": ["疑", "惑", "的", "帆", "-|"],
+        "p01_s1": {"1": "疑", "2": "惑", "3": "的", "4": "帆", "5": "-|"},
         "p01_s2": ["..."]
       }
     },
@@ -60,7 +60,7 @@ D:\Tools\diffsinger_demo\venv\Scripts\python.exe `
 }
 ```
 
-- **歌曲语言与声库组**：必须识别歌曲语言并写入 `"language"`（如 `"zh"` / `"en"` / `"ja"`）和 `"voice_pack"`（默认与 `language` 一致），供下游自动化脚本自动路由到 `configs/voices/<lang>.yaml`。
+- **歌曲语言与声库组**：必须识别歌曲语言并写入 `"language"`（如 `"zh"` / `"en"` / `"ja"`）和 `"voice_pack"`（默认与 `language` 一致），供下游自动化脚本自动路由到 `configs/voices/<lang>.yaml`。若存在非标准/未明确声部名（如 `Solo`、`Lead`），严禁仅凭首字母前缀猜测，需根据其**实际 MIDI 音域**（结合谱号）在交付说明中明确建议路由的声库（`S` / `A` / `T` / `B`）。
 - **连音线**：一字多音的后续音符标 `"-"`（自动设为 `is_slur: true`）。
 - **自动按歌词拆分乐句（`phrase_end`）**：根据识别到的歌词语义自动拆分成完整句子（并结合谱面换气记号/休止符），在每句最后一个音符（若句尾有连音则标在最后一个连音 `"-"` 上）末尾加 `"|"`（例如 `"日|"` 或 `"-|"`），脚本会自动写入 `"phrase_end": true`。
 - **多音字/特殊读音**：可用 `["字", "pinyin"]` 显式指定无声调普通话拼音。

@@ -1,6 +1,10 @@
+import gc
 import glob
 import json
 import os
+import subprocess
+import tempfile
+from pathlib import Path
 import numpy as np
 import onnxruntime as ort
 import soundfile as sf
@@ -342,6 +346,35 @@ def simple_hall_reverb(stereo, sr=44100, wet=0.22):
     return mixed
 
 
+def _phrase_releases(notes, zh_dict, sym_types):
+    """Separate sustained vowel entrances after text, preserving vowel-only phrases."""
+    def vowel_entry(note):
+        phones = zh_dict.get(note['pinyin'].lower())
+        return bool(phones and phones[0] not in GLIDE_PHONEMES
+                    and sym_types.get(phones[0]) == 'vowel')
+
+    performed = list(notes)
+    has_onset = False
+    for i, (prev, cur) in enumerate(zip(notes, notes[1:])):
+        if not prev.get('is_slur') and not vowel_entry(prev):
+            has_onset = True
+        gap = cur['start_sec'] - prev['end_sec']
+        if not prev.get('phrase_end') and gap <= 0.002:
+            continue
+        release = has_onset and prev.get('phrase_end') and abs(gap) <= 0.002
+        has_onset = False
+        if not release or prev.get('is_slur') or cur.get('is_slur') or not vowel_entry(cur):
+            continue
+        if min(prev['dur_sec'], cur['dur_sec']) < 1.5:
+            continue
+        release_beats = 0.15 * prev['dur_beat'] / prev['dur_sec']
+        performed[i] = dict(prev, end_sec=round(prev['end_sec'] - 0.15, 4),
+                            dur_sec=round(prev['dur_sec'] - 0.15, 4),
+                            end_beat=round(prev['end_beat'] - release_beats, 4),
+                            dur_beat=round(prev['dur_beat'] - release_beats, 4))
+    return performed
+
+
 def split_note_phrases(notes, min_phrase_sec=8.0, max_phrase_sec=22.0, min_gap_sec=0.20):
     """Split a long note list into phrases at rest boundaries (never splitting inside a slur chain)."""
     if not notes or notes[-1]['end_sec'] <= max_phrase_sec:
@@ -481,7 +514,39 @@ def _resolve_voice_entry(voices_cfg, voice_code):
     raise KeyError(f"No voice config found for '{voice_code}' (base '{base}') in {list(voices_cfg.keys())}")
 
 
-def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None):
+def _convert_voice(wav, sr, voice, rvc, config_path):
+    """Run the voice's optional converter once, after assembling all phrases."""
+    if not rvc or not rvc.get('model'):
+        return wav
+
+    script = (Path(__file__).resolve().parents[2] / '.agents' / 'skills'
+              / 'rvc-choir-voice-train' / 'scripts' / 'rvc_convert_stem.py')
+    python = rvc.get('python', r'D:\Tools\rvc_train_venv\Scripts\python.exe')
+    cmd = [python, str(script), '--device', rvc.get('device', 'cuda:0'),
+           '--index-rate', str(rvc.get('index_rate', 0.30) if rvc.get('index') else 0)]
+    for key in ('model', 'index'):
+        if rvc.get(key):
+            path = (Path(config_path).parent / rvc[key]).resolve()
+            if not path.is_file():
+                raise FileNotFoundError(f'[{voice}] RVC {key} missing: {path}')
+            cmd.extend(['--' + key, str(path)])
+
+    print(f'[{voice}] RVC -> {rvc["model"]}', flush=True)
+    with tempfile.TemporaryDirectory(prefix='satb_rvc_') as tmp:
+        source = Path(tmp) / 'source.wav'
+        target = Path(tmp) / 'converted.wav'
+        sf.write(source, wav, sr, subtype='FLOAT')
+        try:
+            subprocess.run(cmd + ['--input', str(source), '--output', str(target)], check=True)
+            converted, rate = sf.read(target, dtype='float32')
+        except (OSError, subprocess.CalledProcessError, RuntimeError) as exc:
+            raise RuntimeError(f'[{voice}] RVC failed for {rvc["model"]}: {exc}') from exc
+    if rate != sr or converted.shape != wav.shape or not np.isfinite(converted).all():
+        raise ValueError(f'[{voice}] Invalid RVC audio: {rate} Hz, shape={converted.shape}')
+    return converted
+
+
+def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None, skip_rvc=False):
     config_path = resolve_voice_config(timeline_path, config_path)
     with open(timeline_path, 'r', encoding='utf-8') as f:
         tl = json.load(f)
@@ -515,6 +580,7 @@ def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None):
             vcfg_ds = yaml.safe_load(f)
 
         zh_dict, sym_types = load_zh_dict(vb_root)
+        notes = _phrase_releases(notes, zh_dict, sym_types)
         v_ph_map = load_phoneme_map(var_dir, vcfg_ds['phonemes'])
         v_lang_id = load_lang_id(var_dir, vcfg_ds)
         v_spk_emb = load_spk_embed(var_dir, vcfg_ds, preferred_spk)
@@ -575,10 +641,15 @@ def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None):
                     wav[dest_start:dest_start + copy_len] += chunk
                 print(f'[{v}] Phrase {p_idx}/{len(phrases)} ({offset_sec:.1f}s - {p_notes[-1]["end_sec"]:.1f}s) done', flush=True)
 
+        del ling_sess, var_sess, ac_sess, voc_sess
+        gc.collect()
+
         peak = np.max(np.abs(wav)) + 1e-8
         if peak > 0.95:
             wav = wav * (0.95 / peak)
 
+        if not skip_rvc:
+            wav = _convert_voice(wav, sr, v, vcfg.get('rvc'), config_path)
         out_path = os.path.join(out_dir, f'{v}_{vcfg["tag"]}_dry.wav')
         sf.write(out_path, wav, sr)
         print(f'[{v}] Saved {out_path} ({len(wav)/sr:.2f}s)', flush=True)
@@ -588,11 +659,20 @@ def synthesize_satb(timeline_path, config_path, out_dir, voices_filter=None):
         mix_stems(wavs, cfg, out_dir)
 
 
+def _active_rms(w, thresh=0.008):
+    """Compute RMS over active (non-silent) samples so long rests do not inflate voice gain."""
+    w = np.asarray(w, dtype=np.float32)
+    active = w[np.abs(w) > thresh]
+    if active.size > 0:
+        return float(np.sqrt(np.mean(active ** 2)) + 1e-8)
+    return float(np.sqrt(np.mean(w ** 2)) + 1e-8)
+
+
 def compress_vocal(w, sr=44100, threshold_db=-18.0, ratio=2.5):
     """Gentle RMS vocal compressor to stabilize phrase dynamics before mixing."""
     w = np.asarray(w, dtype=np.float32)
-    rms = np.sqrt(np.mean(w ** 2)) + 1e-8
-    norm = w / rms * 0.10  # normalize to -20 dBFS reference before thresholding
+    rms = _active_rms(w)
+    norm = w / rms * 0.10  # normalize active vocal level to -20 dBFS before thresholding
     win = max(1, int(sr * 0.025))
     env = np.sqrt(gaussian_filter1d(norm ** 2, sigma=win) + 1e-12)
     env_db = 20.0 * np.log10(env + 1e-8)
@@ -618,7 +698,7 @@ def mix_stems(wavs, cfg, out_dir):
                 w = np.pad(w, (0, max_len - len(w)))
             if use_compress:
                 w = compress_vocal(w, sr, threshold_db=comp_thresh, ratio=comp_ratio)
-            rms = np.sqrt(np.mean(w ** 2)) + 1e-8
+            rms = _active_rms(w)
             w = w * (0.10 / rms) * float(vcfg.get('gain', 1.0))
             pan = float(vcfg.get('pan', 0.0))
             dry_mix[:, 0] += w * np.cos((pan + 1) * np.pi / 4)

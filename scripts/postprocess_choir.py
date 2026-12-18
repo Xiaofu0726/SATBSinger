@@ -72,31 +72,31 @@ def highshelf_sos(fc: float, gain_db: float, sr: int, slope: float = 0.7):
     return _biquad_sos(b0, b1, b2, a0, a1, a2)
 
 
-# Per-voice-group studio warm EQ profiles to tame DiffSinger metallic harshness & add chest warmth
+# Per-voice-group studio warm EQ profiles (lighter HF attenuation to preserve natural air & RVC clarity)
 VOICE_EQ_PROFILES = {
     "S": {
         "hpf": 130.0,
-        "lpf": 12500.0,
-        "peaks": [(280.0, +1.0, 0.9), (3800.0, -3.2, 1.2), (6200.0, -2.2, 1.2)],
-        "highshelf": (8000.0, -3.5),
+        "lpf": 13500.0,
+        "peaks": [(280.0, +1.0, 0.9), (3800.0, -1.8, 1.2), (6200.0, -1.2, 1.2)],
+        "highshelf": (8000.0, -1.8),
     },
     "A": {
         "hpf": 110.0,
-        "lpf": 12000.0,
-        "peaks": [(240.0, +1.2, 0.9), (3600.0, -2.8, 1.2), (6000.0, -1.8, 1.2)],
-        "highshelf": (8000.0, -3.0),
+        "lpf": 13000.0,
+        "peaks": [(240.0, +1.2, 0.9), (3600.0, -1.6, 1.2), (6000.0, -1.0, 1.2)],
+        "highshelf": (8000.0, -1.5),
     },
     "T": {
         "hpf": 90.0,
-        "lpf": 11500.0,
-        "peaks": [(200.0, +1.5, 0.9), (3300.0, -2.5, 1.2), (5800.0, -1.5, 1.2)],
-        "highshelf": (8200.0, -2.8),
+        "lpf": 12500.0,
+        "peaks": [(200.0, +1.5, 0.9), (3300.0, -1.4, 1.2), (5800.0, -0.8, 1.2)],
+        "highshelf": (8200.0, -1.4),
     },
     "B": {
         "hpf": 65.0,
-        "lpf": 11000.0,
-        "peaks": [(150.0, +2.0, 0.85), (3200.0, -2.2, 1.2), (5500.0, -1.5, 1.2)],
-        "highshelf": (8500.0, -2.5),
+        "lpf": 12000.0,
+        "peaks": [(150.0, +2.0, 0.85), (3200.0, -1.2, 1.2), (5500.0, -0.8, 1.2)],
+        "highshelf": (8500.0, -1.2),
     },
 }
 
@@ -117,7 +117,7 @@ DEFAULT_BALANCE_DB = {
 
 
 def deess_signal(y: np.ndarray, sr: int, lo_hz: float = 4800.0, hi_hz: float = 9500.0,
-                 thresh_db: float = -28.0, ratio: float = 3.0, max_cut_db: float = 6.0) -> np.ndarray:
+                 thresh_db: float = -26.0, ratio: float = 2.6, max_cut_db: float = 4.5) -> np.ndarray:
     """Gentle split-band de-esser to tame digital sibilance and 5-9kHz harshness."""
     sib = sosfilt(np.vstack([highpass_sos(lo_hz, sr), lowpass_sos(hi_hz, sr)]), y)
     # Fast RMS envelope (~10 ms window)
@@ -276,7 +276,10 @@ def main():
 
     in_dir = Path(args.in_dir)
     out_dir = Path(args.out_dir) if args.out_dir else in_dir
-    out_dir.mkdir(parents=True, exist_ok=True)
+    wav_dir = out_dir / "wav"
+    mp3_dir = out_dir / "mp3"
+    wav_dir.mkdir(parents=True, exist_ok=True)
+    mp3_dir.mkdir(parents=True, exist_ok=True)
 
     dry_files = sorted(
         p for p in in_dir.glob("*_dry.wav")
@@ -295,11 +298,13 @@ def main():
             wav = wav.mean(axis=1)
         sr = cur_sr
         y = process_voice(wav, sr, v_code)
-        out_stem = out_dir / f"{v_code}.wav"
-        sf.write(str(out_stem), y, sr)
+        out_wav = wav_dir / f"{v_code}.wav"
+        out_mp3 = mp3_dir / f"{v_code}.mp3"
+        sf.write(str(out_wav), y, sr)
+        sf.write(str(out_mp3), y, sr, format="MP3", subtype="MPEG_LAYER_III")
         processed[v_code] = y
         max_len = max(max_len, len(y))
-        print(f"[{v_code}] Saved -> {out_stem}")
+        print(f"[{v_code}] Saved -> {out_wav} & {out_mp3}")
 
     # Stereo mix of post-processed stems
     stereo = np.zeros((max_len, 2), dtype=np.float64)
@@ -330,9 +335,12 @@ def main():
     else:
         out_mix = stereo
 
-    mix_path = out_dir / "SATB_mix.wav"
-    sf.write(str(mix_path), out_mix.astype(np.float32), sr)
-    print(f"Saved -> {mix_path}")
+    mix_wav = wav_dir / "SATB_mix.wav"
+    mix_mp3 = mp3_dir / "SATB_mix.mp3"
+    mix_f32 = out_mix.astype(np.float32)
+    sf.write(str(mix_wav), mix_f32, sr)
+    sf.write(str(mix_mp3), mix_f32, sr, format="MP3", subtype="MPEG_LAYER_III")
+    print(f"Saved -> {mix_wav} & {mix_mp3}")
 
 
 if __name__ == "__main__":

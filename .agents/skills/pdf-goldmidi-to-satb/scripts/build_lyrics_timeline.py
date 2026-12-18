@@ -75,12 +75,34 @@ def flatten_measure_spec(v_name: str, v_spec, notes):
             if sk not in s_dict:
                 errors.append(f"{v_name} {sk}: missing (MIDI has {len(by_s[sk])} notes)")
                 continue
-            s_toks = normalize_tokens(s_dict[sk])
-            if len(s_toks) != len(by_s[sk]):
-                pitches = " ".join(f"#{n['index']}:{n['pitch']}({n['dur_sec']:.2f}s)" for n in by_s[sk])
-                errors.append(f"{v_name} {sk}: spec has {len(s_toks)}, MIDI has {len(by_s[sk])} | {pitches}")
+            raw_sys = s_dict[sk]
+            if isinstance(raw_sys, dict):
+                indexed = {}
+                bad_keys = []
+                for k, v in raw_sys.items():
+                    ks = str(k).strip().lstrip("#")
+                    if ks.isdigit():
+                        indexed[int(ks)] = v
+                    else:
+                        bad_keys.append(k)
+                expected_ids = [n["index"] for n in by_s[sk]]
+                missing_ids = [i for i in expected_ids if i not in indexed]
+                extra_ids = [i for i in indexed if i not in set(expected_ids)]
+                if bad_keys or missing_ids or extra_ids:
+                    pitches = " ".join(f"#{n['index']}:{n['pitch']}({n['dur_sec']:.2f}s)" for n in by_s[sk])
+                    errors.append(
+                        f"{v_name} {sk}: index map mismatch (missing={missing_ids}, extra={extra_ids}, bad_keys={bad_keys}) | {pitches}"
+                    )
+                else:
+                    s_toks = normalize_tokens([indexed[i] for i in expected_ids])
+                    tokens.extend(s_toks)
             else:
-                tokens.extend(s_toks)
+                s_toks = normalize_tokens(raw_sys)
+                if len(s_toks) != len(by_s[sk]):
+                    pitches = " ".join(f"#{n['index']}:{n['pitch']}({n['dur_sec']:.2f}s)" for n in by_s[sk])
+                    errors.append(f"{v_name} {sk}: spec has {len(s_toks)}, MIDI has {len(by_s[sk])} | {pitches}")
+                else:
+                    tokens.extend(s_toks)
         return (None, errors) if errors else (tokens, [])
     if isinstance(v_spec, dict) and "measures" in v_spec:
         m_dict = v_spec["measures"]
